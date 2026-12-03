@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ci: use the shared quality and security defaults and remove the local lint configuration files and their Composer scripts.
 - ci: remove unused configuration options from quality workflow.
 - chore: update `ui-awesome/html` dependency version to `^0.7`.
+- ci: run both supported Yii lines in a single build matrix.
 
 ## 0.2.1 October 22, 2026
 
