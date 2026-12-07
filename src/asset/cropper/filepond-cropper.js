@@ -1,226 +1,186 @@
 /**
- * Cropper.js editor adapter for the FilePond Image Edit plugin.
+ * Cropper.js image editor for FilePond 5, exposed as the `CropperTransform` extension.
  *
- * Exposes `yii2FilePond.cropper.createEditor(settings)`, which returns an editor implementing the Image Edit plugin
- * contract (`open`, `onconfirm`, `oncancel`, `onclose`). The editor opens a native `<dialog>` with a Cropper.js 2
- * canvas and confirms a FilePond `crop` metadata object computed in source image pixels, so the Image Transform
- * plugin, the Image Preview plugin, and server-side cropping share one coordinate space.
+ * The extension takes the `editMedia` action, so the edit button of the entry image view opens a native `<dialog>`
+ * with a Cropper.js 2 canvas. The chosen rectangle is stored in source image pixels as `entry.state.crop`
+ * (`{ rect: { x, y, width, height }, aspectRatio }`); the file itself is never changed, the server crops it.
  */
-(function (window, document) {
-  'use strict';
+import Cropper from 'cropperjs';
+import { createTransformExtension } from 'filepond';
 
-  const CLASS = 'yii2-filepond-cropper';
-  // Stryker disable next-line StringLiteral: any non-numeric preset, including an empty string, is a free selection.
-  const DEFAULT_ASPECT_RATIOS = ['free', '1:1', '16:9', '4:3', '3:2'];
-  const DEFAULT_LABELS = {
-    apply: 'Apply',
-    cancel: 'Cancel',
-    free: 'Free',
-    reset: 'Reset',
-    title: 'Edit image',
-    zoomIn: 'Zoom in',
-    zoomOut: 'Zoom out',
-  };
-  const ICONS = {
-    reset:
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline>'
-      + '<path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>',
-    zoomIn:
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle>'
-      + '<line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="11" y1="8" x2="11" y2="14"></line>'
-      + '<line x1="8" y1="11" x2="14" y2="11"></line></svg>',
-    zoomOut:
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle>'
-      + '<line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>',
-  };
-  const RESIZE_HANDLES = ['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw'];
-  const ZOOM_STEP = 0.1;
+const CLASS = 'yii2-filepond-cropper';
+// Stryker disable next-line StringLiteral: any non-numeric preset, including an empty string, is a free selection.
+export const DEFAULT_ASPECT_RATIOS = ['free', '1:1', '16:9', '4:3', '3:2'];
+export const DEFAULT_LABELS = {
+  apply: 'Apply',
+  cancel: 'Cancel',
+  free: 'Free',
+  reset: 'Reset',
+  title: 'Edit image',
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
+};
+const ICONS = {
+  reset:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline>'
+    + '<path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>',
+  zoomIn:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle>'
+    + '<line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="11" y1="8" x2="11" y2="14"></line>'
+    + '<line x1="8" y1="11" x2="14" y2="11"></line></svg>',
+  zoomOut:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle>'
+    + '<line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>',
+};
+const RESIZE_HANDLES = ['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw'];
+const ZOOM_STEP = 0.1;
 
-  const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+let dialogCount = 0;
 
-  /**
-   * Parses an aspect ratio given as a positive number or a `width:height` string; anything else, such as the `free`
-   * keyword, means a free selection.
-   *
-   * @returns {number|null} Width divided by height, or `null` for a free selection.
-   */
-  function parseAspectRatio(value) {
-    if (typeof value === 'number') {
-      return value > 0 && Number.isFinite(value) ? value : null;
-    }
+const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
-    if (typeof value !== 'string') {
-      return null;
-    }
-
-    const parts = value.split(':').map(Number);
-
-    if (parts.length === 2 && parts[0] > 0 && parts[1] > 0) {
-      return parts[0] / parts[1];
-    }
-
-    const ratio = Number(value);
-
-    return ratio > 0 && Number.isFinite(ratio) ? ratio : null;
+/**
+ * Parses an aspect ratio given as a positive number or a `width:height` string; anything else, such as the `free`
+ * keyword, means a free selection.
+ *
+ * @param {*} value Aspect ratio.
+ * @returns {number|null} Width divided by height, or `null` for a free selection.
+ */
+export function parseAspectRatio(value) {
+  if (typeof value === 'number') {
+    return value > 0 && Number.isFinite(value) ? value : null;
   }
 
-  function createTemplate(aspectRatio) {
-    const ratio = aspectRatio === null ? '' : ` aspect-ratio="${aspectRatio}"`;
-    const handles = RESIZE_HANDLES
-      .map((direction) => `<cropper-handle action="${direction}-resize"></cropper-handle>`)
-      .join('');
-
-    return '<cropper-canvas background>'
-      + '<cropper-image scalable translatable initial-fit="contain"></cropper-image>'
-      + '<cropper-shade hidden></cropper-shade>'
-      + '<cropper-handle action="select" plain></cropper-handle>'
-      + `<cropper-selection initial-coverage="0.8" movable resizable precise${ratio}>`
-      + '<cropper-grid role="grid" covered></cropper-grid>'
-      + '<cropper-crosshair centered></cropper-crosshair>'
-      + '<cropper-handle action="move" theme-color="rgba(255, 255, 255, 0.35)"></cropper-handle>'
-      + handles
-      + '</cropper-selection>'
-      + '</cropper-canvas>';
-  }
-
-  function createElement(tag, className) {
-    const element = document.createElement(tag);
-
-    element.className = className;
-
-    return element;
-  }
-
-  function createButton(className, label, icon) {
-    const button = createElement('button', className);
-
-    button.type = 'button';
-
-    if (icon === undefined) {
-      button.textContent = label;
-    } else {
-      button.innerHTML = icon;
-      button.title = label;
-      button.setAttribute('aria-label', label);
-    }
-
-    return button;
-  }
-
-  /**
-   * Converts a selection expressed in canvas pixels into source image pixels.
-   *
-   * Cropper.js applies the image transform around the image center, so the inverse maps canvas coordinates back to
-   * natural pixels. Rotation and skew are disabled in the template, which keeps the result a rectangle. Each edge is
-   * clamped on its own, so a selection that extends past the image keeps only the overlapping area.
-   */
-  function toSourceRectangle(selection, cropperImage) {
-    const image = cropperImage.$image;
-    const naturalWidth = image.naturalWidth;
-    const naturalHeight = image.naturalHeight;
-    const [a, , , d, e, f] = cropperImage.$getTransform();
-    const centerX = naturalWidth / 2;
-    const centerY = naturalHeight / 2;
-    const left = (selection.x - e - centerX) / a + centerX;
-    const top = (selection.y - f - centerY) / d + centerY;
-    const x = clamp(left, 0, naturalWidth);
-    const y = clamp(top, 0, naturalHeight);
-    const width = clamp(left + selection.width / a, 0, naturalWidth) - x;
-    const height = clamp(top + selection.height / d, 0, naturalHeight) - y;
-
-    return {
-      naturalHeight,
-      naturalWidth,
-      x: Math.round(x),
-      y: Math.round(y),
-      width: Math.round(width),
-      height: Math.round(height),
-    };
-  }
-
-  /**
-   * Converts a source image rectangle into canvas pixels for the current image transform.
-   */
-  function toCanvasRectangle(rect, cropperImage) {
-    const image = cropperImage.$image;
-    const [a, , , d, e, f] = cropperImage.$getTransform();
-    const centerX = image.naturalWidth / 2;
-    const centerY = image.naturalHeight / 2;
-
-    return {
-      x: a * (rect.x - centerX) + centerX + e,
-      y: d * (rect.y - centerY) + centerY + f,
-      width: rect.width * a,
-      height: rect.height * d,
-    };
-  }
-
-  /**
-   * Builds the FilePond `crop` metadata for a source rectangle.
-   *
-   * `zoom` is relative to the largest rectangle with the selection aspect ratio that fits in the image, which is
-   * how the Image Transform plugin resolves the crop; `scaleToFit` is disabled so the output matches the selection
-   * exactly, and `rect` is carried along for server-side cropping. `selectionRatio` records the active preset (width
-   * divided by height, or `null` for a free selection) so reopening the editor restores the same constraint.
-   */
-  function createCropMetadata(rect, selectionRatio) {
-    const aspectRatio = rect.height / rect.width;
-    const baseWidth = Math.min(rect.naturalWidth, rect.naturalHeight / aspectRatio);
-
-    return {
-      aspectRatio,
-      center: {
-        x: (rect.x + rect.width / 2) / rect.naturalWidth,
-        y: (rect.y + rect.height / 2) / rect.naturalHeight,
-      },
-      flip: { horizontal: false, vertical: false },
-      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-      rotation: 0,
-      scaleToFit: false,
-      selectionRatio,
-      zoom: Math.max(baseWidth / rect.width, 1),
-    };
-  }
-
-  /**
-   * Resolves the Cropper.js constructor from the UMD namespace (`window.Cropper.Cropper`) or a direct global.
-   */
-  function resolveCropper() {
-    const library = window.Cropper;
-
-    if (typeof library === 'function') {
-      return library;
-    }
-
-    if (library !== undefined && library !== null && typeof library.Cropper === 'function') {
-      return library.Cropper;
-    }
-
+  if (typeof value !== 'string') {
     return null;
   }
 
-  function openDialog(editor, settings, file, instructions) {
-    const Cropper = resolveCropper();
+  const parts = value.split(':').map(Number);
 
-    if (Cropper === null) {
-      console.error('yii2FilePond: Cropper.js is not loaded; the image editor cannot open.');
+  if (parts.length === 2 && parts[0] > 0 && parts[1] > 0) {
+    return parts[0] / parts[1];
+  }
 
-      if (typeof editor.oncancel === 'function') {
-        editor.oncancel();
-      }
+  const ratio = Number(value);
 
-      if (typeof editor.onclose === 'function') {
-        editor.onclose();
-      }
+  return ratio > 0 && Number.isFinite(ratio) ? ratio : null;
+}
 
-      return;
-    }
+function createTemplate(aspectRatio) {
+  const ratio = aspectRatio === null ? '' : ` aspect-ratio="${aspectRatio}"`;
+  const handles = RESIZE_HANDLES
+    .map((direction) => `<cropper-handle action="${direction}-resize"></cropper-handle>`)
+    .join('');
 
-    const labels = settings.labels;
-    const initialAspectRatio = parseAspectRatio(settings.aspectRatio ?? editor.cropAspectRatio);
-    const previousCrop = instructions && instructions.crop ? instructions.crop : null;
-    const previousRect = previousCrop !== null && previousCrop.rect ? previousCrop.rect : null;
-    const objectUrl = window.URL.createObjectURL(file);
+  return '<cropper-canvas background>'
+    + '<cropper-image scalable translatable initial-fit="contain"></cropper-image>'
+    + '<cropper-shade hidden></cropper-shade>'
+    + '<cropper-handle action="select" plain></cropper-handle>'
+    + `<cropper-selection initial-coverage="0.8" movable resizable precise${ratio}>`
+    + '<cropper-grid role="grid" covered></cropper-grid>'
+    + '<cropper-crosshair centered></cropper-crosshair>'
+    + '<cropper-handle action="move" theme-color="rgba(255, 255, 255, 0.35)"></cropper-handle>'
+    + handles
+    + '</cropper-selection>'
+    + '</cropper-canvas>';
+}
+
+function createElement(tag, className) {
+  const element = document.createElement(tag);
+
+  element.className = className;
+
+  return element;
+}
+
+function createButton(className, label, icon) {
+  const button = createElement('button', className);
+
+  button.type = 'button';
+
+  if (icon === undefined) {
+    button.textContent = label;
+  } else {
+    button.innerHTML = icon;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+  }
+
+  return button;
+}
+
+/**
+ * Converts a selection expressed in canvas pixels into source image pixels.
+ *
+ * Cropper.js applies the image transform around the image center, so the inverse maps canvas coordinates back to
+ * natural pixels. Rotation and skew are disabled in the template, which keeps the result a rectangle. Each edge is
+ * clamped on its own, so a selection that extends past the image keeps only the overlapping area.
+ *
+ * @param {{x: number, y: number, width: number, height: number}} selection Cropper.js selection.
+ * @param {Object} cropperImage Cropper.js image element.
+ * @returns {{x: number, y: number, width: number, height: number}} Rectangle in whole source pixels.
+ */
+export function toSourceRectangle(selection, cropperImage) {
+  const { naturalHeight, naturalWidth } = cropperImage.$image;
+  const [a, , , d, e, f] = cropperImage.$getTransform();
+  const centerX = naturalWidth / 2;
+  const centerY = naturalHeight / 2;
+  const left = (selection.x - e - centerX) / a + centerX;
+  const top = (selection.y - f - centerY) / d + centerY;
+  const x = clamp(left, 0, naturalWidth);
+  const y = clamp(top, 0, naturalHeight);
+  const width = clamp(left + selection.width / a, 0, naturalWidth) - x;
+  const height = clamp(top + selection.height / d, 0, naturalHeight) - y;
+
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+}
+
+/**
+ * Converts a source image rectangle into canvas pixels for the current image transform.
+ *
+ * @param {{x: number, y: number, width: number, height: number}} rect Rectangle in source pixels.
+ * @param {Object} cropperImage Cropper.js image element.
+ * @returns {{x: number, y: number, width: number, height: number}} Rectangle in canvas pixels.
+ */
+export function toCanvasRectangle(rect, cropperImage) {
+  const image = cropperImage.$image;
+  const [a, , , d, e, f] = cropperImage.$getTransform();
+  const centerX = image.naturalWidth / 2;
+  const centerY = image.naturalHeight / 2;
+
+  return {
+    x: a * (rect.x - centerX) + centerX + e,
+    y: d * (rect.y - centerY) + centerY + f,
+    width: rect.width * a,
+    height: rect.height * d,
+  };
+}
+
+/**
+ * Opens the crop dialog for an image file.
+ *
+ * Apply resolves the crop `{ rect, aspectRatio }`, where `aspectRatio` is the active preset (width divided by height)
+ * or `null` for a free selection. Reset resolves `null`, which clears a stored crop. Cancel, Escape and an image that
+ * fails to load resolve `undefined`. Aborting `signal` closes the dialog and rejects with the abort reason.
+ *
+ * @param {Blob} file Image to edit.
+ * @param {{aspectRatio: *, aspectRatios: Array, labels: Object, options: Object}} settings Editor settings.
+ * @param {{rect: Object, aspectRatio: number|null}|null} previousCrop Crop to restore.
+ * @param {AbortSignal} signal Aborts the editing session.
+ * @returns {Promise<Object|null|undefined>} Crop, `null` or `undefined`.
+ */
+export function openCropDialog(file, settings, previousCrop, signal) {
+  return new Promise((resolve, reject) => {
+    const { labels } = settings;
+    const previousRect = previousCrop?.rect ?? null;
+    const objectUrl = URL.createObjectURL(file);
+    const listeners = new AbortController();
+    const titleId = `${CLASS}-title-${++dialogCount}`;
     const dialog = createElement('dialog', CLASS);
     const header = createElement('header', `${CLASS}__header`);
     const title = createElement('h2', `${CLASS}__title`);
@@ -236,12 +196,12 @@
     const cancel = createButton(`${CLASS}__button`, labels.cancel);
     const apply = createButton(`${CLASS}__button ${CLASS}__button--primary`, labels.apply);
     const ratioButtons = [];
-    let activeRatio = previousCrop !== null && 'selectionRatio' in previousCrop
-      ? parseAspectRatio(previousCrop.selectionRatio)
-      : initialAspectRatio;
+    let activeRatio = parseAspectRatio(previousCrop === null ? settings.aspectRatio : previousCrop.aspectRatio);
     let cropper = null;
-    let closed = false;
 
+    const listen = (target, type, handler, once = false) => {
+      target.addEventListener(type, handler, { once, signal: listeners.signal });
+    };
     const getImage = () => (cropper === null ? null : cropper.getCropperImage());
     const getSelection = () => (cropper === null ? null : cropper.getCropperSelection());
 
@@ -288,58 +248,24 @@
       selection.$change(rect.x, rect.y, rect.width, rect.height, activeRatio === null ? NaN : activeRatio, true);
     };
 
-    const resetEditor = () => {
-      const cropperImage = getImage();
-      const selection = getSelection();
-
-      if (cropperImage === null || selection === null) {
-        return;
-      }
-
-      cropperImage.$resetTransform();
-      cropperImage.$center('contain');
-      selection.$reset();
-      selection.$center();
-
-      activeRatio = initialAspectRatio;
-
-      applyRatio(activeRatio);
-      activateRatio(ratioButtons.find((candidate) => candidate.ratio === activeRatio) || null);
-    };
-
     const close = () => {
-      if (closed) {
-        return;
-      }
-
-      closed = true;
+      listeners.abort();
 
       if (cropper !== null) {
         cropper.destroy();
       }
 
-      window.URL.revokeObjectURL(objectUrl);
-
-      if (dialog.open) {
-        dialog.close();
-      }
-
+      URL.revokeObjectURL(objectUrl);
+      dialog.close();
       dialog.remove();
-
-      if (typeof editor.onclose === 'function') {
-        editor.onclose();
-      }
     };
 
-    const cancelEditing = () => {
-      if (typeof editor.oncancel === 'function') {
-        editor.oncancel();
-      }
-
+    const finish = (result) => {
       close();
+      resolve(result);
     };
 
-    const confirmEditing = () => {
+    const confirm = () => {
       const cropperImage = getImage();
       const selection = getSelection();
 
@@ -353,17 +279,11 @@
         return;
       }
 
-      if (typeof editor.onconfirm === 'function') {
-        editor.onconfirm({ data: { crop: createCropMetadata(rect, activeRatio) } });
-      }
-
-      close();
+      finish({ rect, aspectRatio: activeRatio });
     };
 
     const initializeCropper = () => {
-      const options = Object.assign({ template: createTemplate(activeRatio) }, settings.options);
-
-      cropper = new Cropper(image, options);
+      cropper = new Cropper(image, { template: createTemplate(activeRatio), ...settings.options });
 
       const cropperImage = getImage();
 
@@ -372,20 +292,22 @@
           restoreSelection(cropperImage);
         });
       }
+    };
 
-      activateRatio(ratioButtons.find((entry) => entry.ratio === activeRatio) || null);
+    const zoom = (step) => {
+      const cropperImage = getImage();
+
+      if (cropperImage !== null) {
+        cropperImage.$zoom(step);
+      }
     };
 
     settings.aspectRatios.forEach((value) => {
       const ratio = parseAspectRatio(value);
-      const label = ratio === null ? labels.free : String(value);
-      const button = createButton(`${CLASS}__ratio`, label);
-
-      button.setAttribute('aria-pressed', 'false');
-
+      const button = createButton(`${CLASS}__ratio`, ratio === null ? labels.free : String(value));
       const entry = { button, ratio };
 
-      button.addEventListener('click', () => {
+      listen(button, 'click', () => {
         activeRatio = ratio;
         applyRatio(ratio);
         activateRatio(entry);
@@ -394,31 +316,24 @@
       ratios.appendChild(button);
     });
 
+    activateRatio(ratioButtons.find((entry) => entry.ratio === activeRatio));
+    title.id = titleId;
     title.textContent = labels.title;
     image.alt = '';
-    image.addEventListener('load', initializeCropper, { once: true });
-    image.addEventListener('error', cancelEditing, { once: true });
-
-    zoomOut.addEventListener('click', () => {
-      const cropperImage = getImage();
-
-      if (cropperImage !== null) {
-        cropperImage.$zoom(-ZOOM_STEP);
-      }
-    });
-    zoomIn.addEventListener('click', () => {
-      const cropperImage = getImage();
-
-      if (cropperImage !== null) {
-        cropperImage.$zoom(ZOOM_STEP);
-      }
-    });
-    reset.addEventListener('click', resetEditor);
-    cancel.addEventListener('click', cancelEditing);
-    apply.addEventListener('click', confirmEditing);
-    dialog.addEventListener('cancel', (event) => {
+    listen(image, 'load', initializeCropper, true);
+    listen(image, 'error', () => finish(undefined));
+    listen(zoomOut, 'click', () => zoom(-ZOOM_STEP));
+    listen(zoomIn, 'click', () => zoom(ZOOM_STEP));
+    listen(reset, 'click', () => finish(null));
+    listen(cancel, 'click', () => finish(undefined));
+    listen(apply, 'click', confirm);
+    listen(dialog, 'cancel', (event) => {
       event.preventDefault();
-      cancelEditing();
+      finish(undefined);
+    });
+    listen(signal, 'abort', () => {
+      close();
+      reject(signal.reason);
     });
 
     header.appendChild(title);
@@ -432,44 +347,64 @@
     actions.append(cancel, apply);
     footer.append(toolbar, actions);
     dialog.append(header, body, footer);
-    dialog.setAttribute('aria-labelledby', `${CLASS}-title-${Date.now()}`);
-    title.id = dialog.getAttribute('aria-labelledby');
+    dialog.setAttribute('aria-labelledby', titleId);
     document.body.appendChild(dialog);
     dialog.showModal();
     image.src = objectUrl;
-  }
+  });
+}
 
-  /**
-   * Creates an Image Edit plugin editor backed by Cropper.js.
-   *
-   * @param {Object} [options] Editor settings: `aspectRatio`, `aspectRatios`, `labels`, and Cropper.js `options`.
-   * @returns {Object} Editor instance for the `imageEditEditor` FilePond option.
-   */
-  function createEditor(options) {
-    const settings = Object.assign(
-      { aspectRatio: null, aspectRatios: DEFAULT_ASPECT_RATIOS, labels: {}, options: {} },
-      options || {},
-    );
+/**
+ * Normalizes the extension props into editor settings, falling back to the defaults for missing values.
+ *
+ * @param {Object} props `CropperTransform` props.
+ * @returns {{aspectRatio: *, aspectRatios: Array, labels: Object, options: Object}} Editor settings.
+ */
+export function createSettings(props) {
+  return {
+    aspectRatio: props.aspectRatio,
+    aspectRatios: Array.isArray(props.aspectRatios) ? props.aspectRatios : DEFAULT_ASPECT_RATIOS,
+    labels: { ...DEFAULT_LABELS, ...props.labels },
+    options: { ...props.options },
+  };
+}
 
-    settings.labels = Object.assign({}, DEFAULT_LABELS, settings.labels || {});
-    settings.aspectRatios = Array.isArray(settings.aspectRatios) ? settings.aspectRatios : DEFAULT_ASPECT_RATIOS;
-    settings.options = settings.options || {};
+/**
+ * Returns whether the file is an image the browser can show in the editor (vector images are excluded).
+ *
+ * @param {*} file Entry file.
+ * @returns {boolean} Whether the entry can be cropped.
+ */
+export function isCroppable(file) {
+  return file instanceof Blob && /^image\/(?!svg)/.test(file.type);
+}
 
-    const editor = {
-      cropAspectRatio: settings.aspectRatio,
-      onconfirm: null,
-      oncancel: null,
-      onclose: null,
-      open(file, instructions) {
-        openDialog(editor, settings, file, instructions);
-      },
-    };
+/**
+ * FilePond transform extension that edits the crop rectangle of image entries.
+ *
+ * Props: `aspectRatio` (initial preset), `aspectRatios` (preset buttons), `labels`, `options` (Cropper.js options) and
+ * `openEditor` (editor function, `openCropDialog` by default). The transform never returns a file.
+ */
+export const CropperTransform = createTransformExtension({
+  name: 'CropperTransform',
+  props: {
+    actionTransform: 'editMedia',
+    aspectRatio: null,
+    aspectRatios: DEFAULT_ASPECT_RATIOS,
+    labels: {},
+    options: {},
+    openEditor: openCropDialog,
+  },
+  factory: ({ props }, { updateEntry }) => ({
+    canTransformEntry: (entry) => isCroppable(entry.file),
+    transformEntry: async (entry, { signal }) => {
+      const crop = await props.openEditor(entry.file, createSettings(props), entry.state.crop ?? null, signal);
 
-    return editor;
-  }
+      if (crop !== undefined) {
+        updateEntry(entry, { state: { crop } });
+      }
 
-  const runtime = window.yii2FilePond || {};
-
-  runtime.cropper = { createEditor, parseAspectRatio };
-  window.yii2FilePond = runtime;
-})(window, document);
+      return null;
+    },
+  }),
+});

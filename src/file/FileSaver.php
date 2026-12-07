@@ -20,7 +20,7 @@ use function preg_replace;
 use function trim;
 
 /**
- * Writes encoded FilePond uploads to a directory with sanitized file names.
+ * Writes FilePond uploads, encoded or multipart, to a directory with sanitized file names.
  */
 final readonly class FileSaver
 {
@@ -115,7 +115,9 @@ final readonly class FileSaver
     {
         $baseName = self::sanitize($name ?? pathinfo($file->name, PATHINFO_FILENAME));
 
-        return $baseName === '' ? 'file' : $baseName;
+        return $baseName === ''
+            ? 'file'
+            : $baseName;
     }
 
     /**

@@ -12,6 +12,7 @@
     minMsi: 100,
     source: {
         directories: ["src"],
+        excludes: ["i18n/locale"],
     },
     staticAnalysisToolOptions: "--memory-limit=-1",
     testFrameworkExtraArgs: "-d memory_limit=-1",

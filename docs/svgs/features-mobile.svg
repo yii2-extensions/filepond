@@ -10,16 +10,16 @@
     <g>
         <rect class="box-bg" x="16" y="16" width="588" height="84" rx="6"/>
         <rect x="16" y="16" width="4" height="84" fill="#1f883d"/>
-        <text class="title" x="32" y="42">Eleven Plugins</text>
-        <text class="content" x="32" y="66">Every allow* flag registers its plugin</text>
-        <text class="content" x="32" y="84">Asset bundles published on demand</text>
+        <text class="title" x="32" y="42">FilePond 5 Extensions</text>
+        <text class="content" x="32" y="66">Validators and transforms installed only when configured</text>
+        <text class="content" x="32" y="84">Multipart uploads by default &#8226; encoded mode opt-in</text>
     </g>
     <g>
         <rect class="box-bg" x="16" y="116" width="588" height="84" rx="6"/>
         <rect x="16" y="116" width="4" height="84" fill="#1f883d"/>
         <text class="title" x="32" y="142">Cropper.js Image Editing</text>
         <text class="content" x="32" y="166">Native dialog &#8226; aspect ratio presets &#8226; zoom</text>
-        <text class="content" x="32" y="184">Crop stored as FilePond metadata</text>
+        <text class="content" x="32" y="184">Crop rectangle applied on the server</text>
     </g>
     <g>
         <rect class="box-bg" x="16" y="216" width="588" height="84" rx="6"/>
@@ -32,8 +32,8 @@
         <rect class="box-bg" x="16" y="316" width="588" height="84" rx="6"/>
         <rect x="16" y="316" width="4" height="84" fill="#1f883d"/>
         <text class="title" x="32" y="342">Modern Delivery</text>
-        <text class="content" x="32" y="366">Foxy &#8226; node_modules &#8226; CDN pinned to versions</text>
-        <text class="content" x="32" y="384">No jQuery &#8226; vanilla runtime</text>
+        <text class="content" x="32" y="366">One prebuilt script and stylesheet &#8226; no npm or Foxy</text>
+        <text class="content" x="32" y="384">No jQuery &#8226; custom element runtime</text>
     </g>
     <g>
         <rect class="box-bg" x="16" y="416" width="588" height="84" rx="6"/>
@@ -46,7 +46,7 @@
         <rect class="box-bg" x="16" y="516" width="588" height="84" rx="6"/>
         <rect x="16" y="516" width="4" height="84" fill="#1f883d"/>
         <text class="title" x="32" y="542">Localized Labels</text>
-        <text class="content" x="32" y="566">Nine languages</text>
+        <text class="content" x="32" y="566">27 bundled locales, including ru and hy</text>
         <text class="content" x="32" y="584">Registered by the extension bootstrap</text>
     </g>
 </svg>

@@ -14,11 +14,45 @@ use function sprintf;
 enum Message: string
 {
     /**
-     * Error when cropper options are configured without enabling the Image Edit plugin.
+     * Error when a crop aspect ratio is configured without enabling the crop editor.
      *
-     * Format: "The 'cropper' options require 'allowImageEdit' to be enabled."
+     * Format: "The 'cropAspectRatio' option requires 'crop' to be enabled."
      */
-    case CROPPER_REQUIRES_IMAGE_EDIT = "The 'cropper' options require 'allowImageEdit' to be enabled.";
+    case CROP_ASPECT_RATIO_REQUIRES_CROP = "The 'cropAspectRatio' option requires 'crop' to be enabled.";
+    /**
+     * Error when a crop input entry is not a JSON object.
+     *
+     * Format: "Crop input entry %d must be a JSON object; received '%s'."
+     */
+    case CROP_INPUT_INVALID_ENTRY = "Crop input entry %d must be a JSON object; received '%s'.";
+
+    /**
+     * Error when the crop input cannot be decoded as JSON.
+     *
+     * Format: "Crop input is not valid JSON: '%s'."
+     */
+    case CROP_INPUT_INVALID_JSON = "Crop input is not valid JSON: '%s'.";
+
+    /**
+     * Error when a key of a crop input entry has an unexpected type.
+     *
+     * Format: "Crop input entry %d key '%s' must be of type '%s'."
+     */
+    case CROP_INPUT_INVALID_KEY = "Crop input entry %d key '%s' must be of type '%s'.";
+
+    /**
+     * Error when the crop input is not a JSON array of entries.
+     *
+     * Format: "Crop input must be a JSON array of entries."
+     */
+    case CROP_INPUT_INVALID_PAYLOAD = 'Crop input must be a JSON array of entries.';
+
+    /**
+     * Error when cropper options are configured without enabling the crop editor.
+     *
+     * Format: "The 'cropper' options require 'crop' to be enabled."
+     */
+    case CROPPER_REQUIRES_CROP = "The 'cropper' options require 'crop' to be enabled.";
 
     /**
      * Error when the target directory cannot be created or written to.
@@ -120,11 +154,32 @@ enum Message: string
     case INVALID_IMAGE_PROCESSING_LIMIT = "Image processing limit '%s' must be a positive integer.";
 
     /**
-     * Error when the version of an npm package cannot be read for CDN delivery.
+     * Error when a FilePond locale file does not return an array keyed by message name.
      *
-     * Format: "Unable to read the version of npm package '%s' from '%s'."
+     * Format: "FilePond locale file '%s' must return an array keyed by message name."
      */
-    case PACKAGE_VERSION_UNAVAILABLE = "Unable to read the version of npm package '%s' from '%s'.";
+    case LOCALE_FILE_INVALID = "FilePond locale file '%s' must return an array keyed by message name.";
+
+    /**
+     * Error when a FilePond locale file cannot be read.
+     *
+     * Format: "Unable to read FilePond locale file '%s'."
+     */
+    case LOCALE_FILE_UNREADABLE = "Unable to read FilePond locale file '%s'.";
+
+    /**
+     * Error when an uploaded file reports a PHP upload error.
+     *
+     * Format: "Uploaded file '%s' failed with upload error code %d."
+     */
+    case UPLOADED_FILE_ERROR = "Uploaded file '%s' failed with upload error code %d.";
+
+    /**
+     * Error when the temporary file of an upload cannot be read.
+     *
+     * Format: "Unable to read uploaded file '%s'."
+     */
+    case UPLOADED_FILE_UNREADABLE = "Unable to read uploaded file '%s'.";
 
     /**
      * Returns the formatted message string for the error case.

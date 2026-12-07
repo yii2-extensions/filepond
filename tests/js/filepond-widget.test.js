@@ -1,155 +1,870 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { withNodeTree } from 'filepond/templates';
+import { DataURLStore } from 'filepond/extensions/data-url-store.js';
+import { FileExtensionValidator } from 'filepond/extensions/file-extension-validator.js';
+import { FileMimeTypeValidator } from 'filepond/extensions/file-mime-type-validator.js';
+import { FileNameTransform } from 'filepond/extensions/file-name-transform.js';
+import { FileSizeValidator } from 'filepond/extensions/file-size-validator.js';
+import { ImageBitmapTransform } from 'filepond/extensions/image-bitmap-transform.js';
+import { ListCountValidator } from 'filepond/extensions/list-count-validator.js';
+import { ListSizeValidator } from 'filepond/extensions/list-size-validator.js';
+import { MediaResolutionValidator } from 'filepond/extensions/media-resolution-validator.js';
+import { locale as enGB } from 'filepond/locales/en-gb.js';
 
 /**
- * Unit tests for the `yii2FilePond` widget runtime (`src/asset/widget/filepond-widget.js`).
+ * Unit tests for the widget runtime (`src/asset/widget/filepond-widget.js`).
+ *
+ * jsdom cannot construct the real `<file-pond>` element, so `defineFilePond` registers a fake element that reproduces
+ * what the runtime relies on: on connection it moves the attributes of the slotted file input to the host and removes
+ * the input, and like FilePond 5.0.5 it declares a `locale` setter without a getter. `connectedAttributes` records the
+ * attributes the host had when it connected, before the input attributes were moved. Like FilePond it returns its form
+ * owner from `form`, honoring the `form` attribute. Every other property the runtime sets is recorded as a plain
+ * property. Custom elements cannot be undefined, so each test starts with the fake element
+ * inactive until the runtime calls `defineFilePond`, which then upgrades the elements on the page.
  */
-async function loadRuntime() {
+const pond = vi.hoisted(() => ({ defined: false }));
+
+vi.mock('cropperjs', () => ({ default: class {} }));
+
+vi.mock('filepond', async (importOriginal) => {
+  class FakePond extends HTMLElement {
+    localeCalls = [];
+
+    connectedCallback() {
+      if (!pond.defined) {
+        return;
+      }
+
+      const input = this.querySelector('input[type="file"]');
+
+      if (input === null) {
+        return;
+      }
+
+      this.connectedAttributes = this.getAttributeNames();
+
+      for (const name of ['id', 'name', 'accept', 'required', 'disabled']) {
+        if (input.hasAttribute(name)) {
+          this.setAttribute(name, input.getAttribute(name));
+        }
+      }
+
+      this.multiple = input.multiple;
+      input.remove();
+    }
+
+    set locale(value) {
+      this.localeCalls.push([this, value]);
+    }
+
+    get form() {
+      const id = this.getAttribute('form');
+
+      return (id === null ? this.closest('form') : document.getElementById(id)) ?? undefined;
+    }
+  }
+
+  return {
+    ...(await importOriginal()),
+    defineFilePond: vi.fn(() => {
+      pond.defined = true;
+
+      if (customElements.get('file-pond') === undefined) {
+        customElements.define('file-pond', FakePond);
+      } else {
+        document.querySelectorAll('file-pond').forEach((element) => element.connectedCallback());
+      }
+    }),
+  };
+});
+
+const MARKUP = '<form>'
+  + '<file-pond class="filepond avatar"><input type="file" id="avatar" name="User[avatar]" accept="image/*" required>'
+  + '</file-pond>'
+  + '<file-pond class="filepond"><input type="file" id="gallery" name="User[gallery][]" data-origin="server" multiple>'
+  + '</file-pond>'
+  + '<input type="hidden" id="avatar-crop" name="User[avatar_crop]">'
+  + '</form>';
+
+async function load() {
   vi.resetModules();
 
-  await import('../../src/asset/widget/filepond-widget.js');
+  const runtime = await import('../../src/asset/widget/filepond-widget.js');
+  const { defineFilePond } = await import('filepond');
+  const { CropperTransform } = await import('../../src/asset/cropper/filepond-cropper.js');
 
-  return window.yii2FilePond;
+  return { CropperTransform, defineFilePond, runtime };
 }
 
-function createPond() {
-  return { destroy: vi.fn(), element: document.createElement('div') };
+function nodeExists(template, key) {
+  return withNodeTree(template).find(key).unwrap() !== undefined;
 }
 
 describe('filepond-widget', () => {
   beforeEach(() => {
-    document.body.innerHTML = '<input id="avatar" type="file"><input id="gallery" type="file">';
-    window.FilePond = {
-      create: vi.fn(() => createPond()),
-      destroy: vi.fn(),
-      registerPlugin: vi.fn(),
-    };
-    window.FilePondPluginFileEncode = { name: 'encode' };
-    window.FilePondPluginImagePreview = { name: 'preview' };
+    pond.defined = false;
+    document.body.innerHTML = MARKUP;
   });
 
   afterEach(() => {
     delete window.yii2FilePond;
-    delete window.FilePond;
-    delete window.FilePondPluginFileEncode;
-    delete window.FilePondPluginImagePreview;
     document.body.innerHTML = '';
   });
 
-  test('preserves members registered before the runtime loads', async () => {
-    const cropper = { createEditor: vi.fn() };
+  describe('runtime', () => {
+    test('exposes create, destroy and get', async () => {
+      const { runtime } = await load();
 
-    window.yii2FilePond = { cropper };
-
-    const runtime = await loadRuntime();
-
-    expect(runtime.cropper, 'Existing members must survive.').toBe(cropper);
-    expect(typeof runtime.create, 'Runtime must add `create`.').toBe('function');
-  });
-
-  test('creates an instance on the input with the given options', async () => {
-    const runtime = await loadRuntime();
-    const options = { allowMultiple: true };
-
-    const pond = runtime.create('avatar', [], options);
-
-    expect(window.FilePond.create).toHaveBeenCalledExactlyOnceWith(document.getElementById('avatar'), options);
-    expect(window.FilePond.create.mock.results[0].value, 'Instance must be returned.').toBe(pond);
-    expect(runtime.get('avatar'), 'Instance must be stored by id.').toBe(pond);
-  });
-
-  test('keeps independent instances per input id', async () => {
-    const runtime = await loadRuntime();
-
-    const avatar = runtime.create('avatar', [], {});
-    const gallery = runtime.create('gallery', [], {});
-
-    expect(avatar, 'Each input must get its own instance.').not.toBe(gallery);
-    expect(runtime.get('avatar'), 'First instance must stay stored.').toBe(avatar);
-    expect(runtime.get('gallery'), 'Second instance must be stored.').toBe(gallery);
-    expect(avatar.destroy, 'Creating another id must not destroy.').not.toHaveBeenCalled();
-  });
-
-  test('registers each plugin once per page', async () => {
-    const runtime = await loadRuntime();
-
-    runtime.create('avatar', ['FilePondPluginFileEncode', 'FilePondPluginImagePreview'], {});
-    runtime.create('gallery', ['FilePondPluginFileEncode'], {});
-
-    expect(window.FilePond.registerPlugin.mock.calls).toEqual([
-      [window.FilePondPluginFileEncode],
-      [window.FilePondPluginImagePreview],
-    ]);
-  });
-
-  test('registers plugins before creating the instance', async () => {
-    const runtime = await loadRuntime();
-    const order = [];
-
-    window.FilePond.registerPlugin.mockImplementation(() => order.push('register'));
-    window.FilePond.create.mockImplementation(() => {
-      order.push('create');
-
-      return createPond();
+      expect(window.yii2FilePond).toEqual({ create: runtime.create, destroy: runtime.destroy, get: runtime.get });
     });
 
-    runtime.create('avatar', ['FilePondPluginFileEncode'], {});
+    test('registers the supported extensions', async () => {
+      const { runtime } = await load();
 
-    expect(order, 'Plugins must be registered first.').toEqual(['register', 'create']);
+      expect(runtime.EXTENSIONS).toEqual({
+        FileExtensionValidator,
+        FileMimeTypeValidator,
+        FileNameTransform,
+        FileSizeValidator,
+        ImageBitmapTransform,
+        ListCountValidator,
+        ListSizeValidator,
+        MediaResolutionValidator,
+      });
+      expect(Object.isFrozen(runtime.EXTENSIONS), 'The registry must be read-only.').toBe(true);
+    });
   });
 
-  test('replaces the instance when the same id is created again', async () => {
-    const runtime = await loadRuntime();
+  describe('create', () => {
+    test('mounts the server-rendered element', async () => {
+      const { defineFilePond, runtime } = await load();
+      const form = document.querySelector('form');
 
-    const first = runtime.create('avatar', [], {});
-    const second = runtime.create('avatar', [], {});
+      const element = runtime.create('avatar');
 
-    expect(first.destroy, 'Previous instance must be destroyed.').toHaveBeenCalledOnce();
-    expect(second.destroy, 'New instance must stay alive.').not.toHaveBeenCalled();
-    expect(runtime.get('avatar'), 'New instance must replace the old one.').toBe(second);
+      expect(element.localName, 'The `<file-pond>` element is returned.').toBe('file-pond');
+      expect(element, 'The element stays in place.').toBe(form.firstElementChild);
+      expect(element.className, 'Host classes are kept.').toBe('filepond avatar');
+      expect(document.getElementById('avatar'), 'The id moves to the host.').toBe(element);
+      expect(element.querySelector('input'), 'FilePond removes the input.').toBeNull();
+      expect(runtime.get('avatar'), 'The instance is stored by id.').toBe(element);
+      expect(defineFilePond, 'The element is defined without global options.').toHaveBeenCalledExactlyOnceWith({});
+    });
+
+    test('defines the element once for every instance', async () => {
+      const { defineFilePond, runtime } = await load();
+
+      const avatar = runtime.create('avatar');
+      const gallery = runtime.create('gallery');
+
+      expect(defineFilePond).toHaveBeenCalledOnce();
+      expect(gallery.localName, 'An upgraded element is mounted.').toBe('file-pond');
+      expect(gallery, 'Each id gets its own element.').not.toBe(avatar);
+      expect(runtime.get('avatar'), 'The first instance stays stored.').toBe(avatar);
+      expect(runtime.get('gallery'), 'The second instance is stored.').toBe(gallery);
+    });
+
+    test('applies the default configuration', async () => {
+      const { runtime } = await load();
+
+      const element = runtime.create('avatar');
+
+      expect(element.extensions, 'No extension is added.').toEqual([]);
+      expect(nodeExists(element.EntryListView.template, 'entry-store-state'), 'The store state stays.').toBe(true);
+      expect(element.ValueCallbackStore, 'Multipart keeps the default value mapping.').toBeUndefined();
+      expect(element.workersURL, 'FilePond keeps its blob workers.').toBeUndefined();
+      expect(element.noAttribution, 'The attribution is shown.').toBe(false);
+      expect(element.locale, 'The English locale is the default.').toBe(enGB);
+      expect(element.entries, 'No entry is seeded.').toEqual([]);
+    });
+
+    test('ignores missing configuration values', async () => {
+      const { runtime } = await load();
+
+      const element = runtime.create('avatar', { entries: null, extensions: null, locale: null });
+
+      expect(element.extensions).toEqual([]);
+      expect(element.entries).toEqual([]);
+      expect(element.locale).toBe(enGB);
+    });
+
+    test('resolves the configured extensions in configuration order', async () => {
+      const { runtime } = await load();
+      const size = { maxSize: 1024 };
+      const transform = { width: 100 };
+
+      const extensions = { ImageBitmapTransform: transform, FileSizeValidator: size };
+      const element = runtime.create('avatar', { extensions });
+
+      expect(element.extensions).toEqual([
+        [ImageBitmapTransform, transform],
+        [FileSizeValidator, size],
+      ]);
+      expect(element.extensions[0][1], 'Options are passed as given.').toBe(transform);
+    });
+
+    test.each(['Unknown', 'toString', 'DataURLStore'])('rejects the unsupported extension %s', async (name) => {
+      const { defineFilePond, runtime } = await load();
+
+      expect(() => runtime.create('avatar', { extensions: { [name]: {} } })).toThrow(
+        new Error(`FilePond extension "${name}" is not supported.`),
+      );
+      expect(defineFilePond, 'Nothing is mounted.').not.toHaveBeenCalled();
+      expect(document.getElementById('avatar').localName, 'The input stays.').toBe('input');
+    });
+
+    test('adds the cropper after the configured transforms', async () => {
+      const { CropperTransform, runtime } = await load();
+      const cropper = { aspectRatio: '1:1', aspectRatios: ['1:1'], inputId: null, labels: {}, options: {} };
+
+      const element = runtime.create('avatar', { cropper, extensions: { ImageBitmapTransform: {} } });
+
+      expect(element.extensions).toEqual([
+        [ImageBitmapTransform, {}],
+        [CropperTransform, { aspectRatio: '1:1', aspectRatios: ['1:1'], labels: {}, options: {} }],
+      ]);
+    });
+
+    test('syncs the crop field in multipart mode', async () => {
+      const { CropperTransform, runtime } = await load();
+      const field = document.getElementById('avatar-crop');
+
+      const element = runtime.create('avatar', { cropper: { inputId: 'avatar-crop' } });
+
+      expect(element.extensions).toEqual([
+        [CropperTransform, {}],
+        [runtime.CropFieldSync, { element: field }],
+      ]);
+    });
+
+    test('throws when the crop field does not exist', async () => {
+      const { defineFilePond, runtime } = await load();
+
+      expect(() => runtime.create('avatar', { cropper: { inputId: 'missing' } })).toThrow(
+        new Error('FilePond crop input "missing" was not found.'),
+      );
+      expect(defineFilePond, 'Nothing is mounted.').not.toHaveBeenCalled();
+    });
+
+    test('configures encoded mode', async () => {
+      const { runtime } = await load();
+
+      const element = runtime.create('gallery', { encoded: true });
+      const [[store, options]] = element.extensions;
+
+      expect(store, 'The data URL store is added.').toBe(DataURLStore);
+      expect(Object.keys(options), 'Only the store decision is set.').toEqual(['shouldStore']);
+      expect(options.shouldStore(), 'Every entry is stored.').toBe(true);
+      expect(element.ValueCallbackStore, 'Values use the encoded shape.').toEqual({
+        entryToValue: runtime.toEncodedValue,
+      });
+      expect(runtime.STORE_NODES, 'Both store nodes are listed.').toEqual(['entry-store-state', 'file-store-spring']);
+
+      for (const key of runtime.STORE_NODES) {
+        expect(nodeExists(element.EntryListView.template, key), `The store node "${key}" is removed.`).toBe(false);
+      }
+    });
+
+    test('accepts only a boolean `true` for encoded mode', async () => {
+      const { runtime } = await load();
+
+      const element = runtime.create('gallery', { encoded: 'true' });
+
+      expect(element.extensions).toEqual([]);
+      expect(element.ValueCallbackStore).toBeUndefined();
+    });
+
+    test.each([
+      ['https://cdn.example/assets/workers', 'https://cdn.example/assets/workers'],
+      ['https://cdn.example/assets/workers/', 'https://cdn.example/assets/workers'],
+      ['/assets/workers//', '/assets/workers'],
+    ])('sets the workers URL %s', async (workersUrl, expected) => {
+      const { runtime } = await load();
+
+      expect(runtime.create('avatar', { workersUrl }).workersURL).toBe(expected);
+    });
+
+    test.each([
+      [true, true],
+      ['true', false],
+      [false, false],
+    ])('sets the attribution flag from %j', async (noAttribution, expected) => {
+      const { runtime } = await load();
+
+      expect(runtime.create('avatar', { noAttribution }).noAttribution).toBe(expected);
+    });
+
+    test('keeps the locale readable', async () => {
+      const { runtime } = await load();
+      const locale = { descriptionBrowseDrop: 'Suelta' };
+      const other = { descriptionBrowseDrop: 'Drop' };
+
+      const element = runtime.create('avatar', { locale });
+
+      expect(element.locale, 'The getter returns the stored locale.').toBe(locale);
+      expect(element.localeCalls, 'FilePond receives the locale.').toEqual([[element, locale]]);
+
+      element.locale = other;
+
+      expect(element.locale, 'Later writes are stored.').toBe(other);
+      expect(element.localeCalls, 'Later writes reach FilePond.').toEqual([
+        [element, locale],
+        [element, other],
+      ]);
+    });
+
+    test('seeds the configured entries', async () => {
+      const { runtime } = await load();
+      const poster = 'https://example.test/uploads/a.jpg';
+
+      const element = runtime.create('gallery', {
+        entries: [
+          { name: 'a.jpg', size: 3, type: 'image/jpeg', poster, value: 'a.jpg' },
+          { name: 'b.pdf', size: 4, type: 'application/pdf', value: 'b.pdf' },
+        ],
+      });
+
+      expect(element.entries).toEqual([
+        {
+          extensionState: { EntryListView: { poster } },
+          name: 'a.jpg',
+          size: 3,
+          state: { value: 'a.jpg' },
+          type: 'image/jpeg',
+        },
+        { name: 'b.pdf', size: 4, state: { value: 'b.pdf' }, type: 'application/pdf' },
+      ]);
+    });
+
+    test('wraps a bare file input in place', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<p>before</p><input type="file" id="bare" name="bare"><p>after</p>';
+
+      const element = runtime.create('bare');
+
+      expect(Array.from(document.body.children, (child) => child.localName)).toEqual(['p', 'file-pond', 'p']);
+      expect(element.className, 'The wrapper gets the widget class.').toBe('filepond');
+      expect(element.getAttribute('name'), 'The input is mounted.').toBe('bare');
+      expect(element.querySelector('input')).toBeNull();
+    });
+
+    test('wraps a bare file input after the element is defined', async () => {
+      const { runtime } = await load();
+
+      runtime.create('avatar');
+      document.querySelector('form').insertAdjacentHTML('beforeend', '<input type="file" id="late" name="late">');
+
+      const element = runtime.create('late');
+
+      expect(element.getAttribute('name')).toBe('late');
+      expect(element.querySelector('input'), 'The input is mounted on connection.').toBeNull();
+    });
+
+    test('throws when the input does not exist', async () => {
+      const { defineFilePond, runtime } = await load();
+
+      expect(() => runtime.create('missing')).toThrow(new Error('FilePond input "missing" was not found.'));
+      expect(defineFilePond).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['<div id="target"></div>'],
+      ['<input type="text" id="target">'],
+    ])('throws when the element is not a file input: %s', async (markup) => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = markup;
+
+      expect(() => runtime.create('target')).toThrow(new Error('Element "target" is not a file input.'));
+    });
+
+    test('replaces an existing instance', async () => {
+      const { runtime } = await load();
+      const first = runtime.create('avatar', { noAttribution: true });
+
+      const second = runtime.create('avatar');
+
+      expect(second, 'A new element is created.').not.toBe(first);
+      expect(first.isConnected, 'The previous element is removed.').toBe(false);
+      expect(second.className, 'The host classes survive.').toBe('filepond avatar');
+      expect(second.getAttribute('name'), 'The original input is mounted again.').toBe('User[avatar]');
+      expect(second.noAttribution, 'The new configuration applies.').toBe(false);
+      expect(runtime.get('avatar')).toBe(second);
+    });
   });
 
-  test('throws when the input does not exist', async () => {
-    const runtime = await loadRuntime();
+  describe('destroy', () => {
+    test('restores a clone of the original input', async () => {
+      const { runtime } = await load();
+      const original = document.getElementById('avatar').outerHTML;
+      const element = runtime.create('avatar');
 
-    expect(() => runtime.create('missing', ['FilePondPluginFileEncode'], {})).toThrow(
-      new Error('FilePond input "missing" was not found.'),
-    );
-    expect(window.FilePond.registerPlugin, 'Nothing must be registered.').not.toHaveBeenCalled();
-    expect(window.FilePond.create, 'Nothing must be created.').not.toHaveBeenCalled();
+      expect(runtime.destroy('avatar'), 'Destroy reports success.').toBe(true);
+
+      const input = document.getElementById('avatar');
+
+      expect(input.outerHTML, 'The input is restored as rendered.').toBe(original);
+      expect(input.parentElement, 'The input takes the place of the element.').toBe(document.querySelector('form'));
+      expect(element.isConnected, 'The element is removed.').toBe(false);
+      expect(runtime.get('avatar'), 'The instance is forgotten.').toBeNull();
+      expect(runtime.destroy('avatar'), 'A second destroy has nothing to do.').toBe(false);
+    });
+
+    test('restores the input of an element upgraded before its creation', async () => {
+      const { runtime } = await load();
+
+      runtime.create('avatar');
+      runtime.create('gallery');
+      runtime.destroy('gallery');
+
+      expect(document.getElementById('gallery').outerHTML, 'The snapshot keeps every attribute.').toBe(
+        '<input type="file" id="gallery" name="User[gallery][]" data-origin="server" multiple="">',
+      );
+    });
+
+    test('rebuilds the input of an element connected after the definition', async () => {
+      const { runtime } = await load();
+
+      runtime.create('avatar');
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<file-pond><input type="file" id="late" name="Late[files][]" accept=".pdf" required disabled multiple>'
+          + '</file-pond>',
+      );
+      runtime.create('late');
+      runtime.destroy('late');
+
+      const input = document.getElementById('late');
+
+      expect(input.type).toBe('file');
+      expect(
+        ['id', 'name', 'accept', 'required', 'disabled'].map((name) => input.getAttribute(name)),
+        'The attributes FilePond moved to the host are restored.',
+      ).toEqual(['late', 'Late[files][]', '.pdf', '', '']);
+      expect(input.multiple, 'The multiple state is restored.').toBe(true);
+    });
+
+    test('rebuilds a single input without optional attributes', async () => {
+      const { runtime } = await load();
+
+      runtime.create('avatar');
+      document.body.insertAdjacentHTML('beforeend', '<file-pond><input type="file" id="late" name="late"></file-pond>');
+      runtime.create('late');
+      runtime.destroy('late');
+
+      expect(document.getElementById('late').outerHTML).toBe('<input type="file" id="late" name="late">');
+    });
+
+    test('restores a bare input that was wrapped', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<input type="file" id="bare" name="bare" class="native">';
+      runtime.create('bare');
+      runtime.destroy('bare');
+
+      expect(document.body.innerHTML).toBe('<input type="file" id="bare" name="bare" class="native">');
+    });
+
+    test('tolerates an element already removed from the page', async () => {
+      const { runtime } = await load();
+
+      runtime.create('avatar').remove();
+
+      expect(runtime.destroy('avatar')).toBe(true);
+      expect(runtime.get('avatar')).toBeNull();
+    });
+
+    test('returns `false` and `null` for an unknown id', async () => {
+      const { runtime } = await load();
+
+      expect(runtime.destroy('avatar')).toBe(false);
+      expect(runtime.get('avatar')).toBeNull();
+    });
   });
 
-  test('throws when a plugin global is not loaded', async () => {
-    const runtime = await loadRuntime();
+  describe('host attributes', () => {
+    const HOST = '<form id="owner"></form>'
+      + '<file-pond class="filepond cover" form="owner" data-role="cover" aria-label="Cover" style="color: red;"'
+      + ' title="Cover image"><input type="file" id="cover" name="Post[cover]"></file-pond>';
+    const CARRIED = [
+      ['class', 'filepond cover'],
+      ['form', 'owner'],
+      ['data-role', 'cover'],
+      ['aria-label', 'Cover'],
+      ['style', 'color: red;'],
+      ['title', 'Cover image'],
+    ];
 
-    expect(() => runtime.create('avatar', ['FilePondPluginMissing'], {})).toThrow(
-      new Error('FilePond plugin "FilePondPluginMissing" is not loaded.'),
-    );
-    expect(window.FilePond.registerPlugin, 'Missing plugin must not register.').not.toHaveBeenCalled();
-    expect(window.FilePond.create, 'Nothing must be created.').not.toHaveBeenCalled();
+    function attributes(element, names) {
+      return names.map((name) => [name, element.getAttribute(name)]);
+    }
+
+    test('carries the host attributes over destroy and create', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = HOST;
+      runtime.create('cover');
+      runtime.destroy('cover');
+
+      expect(document.getElementById('cover').outerHTML, 'The input is restored without them.').toBe(
+        '<input type="file" id="cover" name="Post[cover]">',
+      );
+
+      const element = runtime.create('cover');
+
+      expect(element.connectedAttributes, 'The new host starts with the attributes of the previous one.').toEqual(
+        CARRIED.map(([name]) => name),
+      );
+      expect(attributes(element, CARRIED.map(([name]) => name))).toEqual(CARRIED);
+      expect(element.form, 'The `form` attribute keeps the form association.').toBe(document.getElementById('owner'));
+    });
+
+    test('carries the host attributes when an instance is replaced', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = HOST;
+
+      const first = runtime.create('cover');
+
+      first.setAttribute('data-state', 'changed');
+
+      const second = runtime.create('cover');
+
+      expect(second).not.toBe(first);
+      expect(attributes(second, [...CARRIED.map(([name]) => name), 'data-state'])).toEqual([
+        ...CARRIED,
+        ['data-state', 'changed'],
+      ]);
+      expect(second.form).toBe(document.getElementById('owner'));
+    });
+
+    test('does not carry the attributes FilePond manages', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = HOST;
+
+      const first = runtime.create('cover', { noAttribution: true });
+
+      first.setAttribute('aria-description', 'No file selected');
+      first.setAttribute('dragging', '');
+      first.setAttribute('noattribution', '');
+
+      const second = runtime.create('cover');
+
+      expect(second.connectedAttributes).toEqual(CARRIED.map(([name]) => name));
+      expect(['aria-description', 'dragging', 'noattribution'].filter((name) => second.hasAttribute(name))).toEqual([]);
+      expect(second.noAttribution, 'The new configuration applies.').toBe(false);
+    });
+
+    test('leaves the attributes FilePond copies from the input to the input', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<file-pond class="filepond"><input type="file" id="docs" name="Post[docs]"'
+        + ' accept=".pdf" required disabled webkitdirectory></file-pond>';
+
+      const first = runtime.create('docs');
+
+      first.setAttribute('webkitdirectory', '');
+      first.setAttribute('name', 'changed');
+
+      const second = runtime.create('docs');
+
+      expect(second.connectedAttributes, 'The input supplies them.').toEqual(['class']);
+      expect(attributes(second, ['id', 'name', 'accept', 'required', 'disabled'])).toEqual([
+        ['id', 'docs'],
+        ['name', 'Post[docs]'],
+        ['accept', '.pdf'],
+        ['required', ''],
+        ['disabled', ''],
+      ]);
+    });
+
+    test('carries the input attributes the input does not have', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<file-pond class="filepond" accept=".pdf" required disabled webkitdirectory>'
+        + '<input type="file" id="docs" name="Post[docs]"></file-pond>';
+
+      runtime.create('docs');
+
+      const element = runtime.create('docs');
+
+      expect(element.connectedAttributes).toEqual(['class', 'accept', 'required', 'disabled', 'webkitdirectory']);
+    });
+
+    test('carries the attributes set on the element of a bare input', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<form id="owner"></form><input type="file" id="bare" name="bare">';
+      runtime.create('bare').setAttribute('form', 'owner');
+
+      const element = runtime.create('bare');
+
+      expect(element.connectedAttributes).toEqual(['class', 'form']);
+      expect(element.className).toBe('filepond');
+      expect(element.form).toBe(document.getElementById('owner'));
+    });
   });
 
-  test('returns `null` for an unknown id', async () => {
-    const runtime = await loadRuntime();
+  describe('form reset', () => {
+    const seeded = [
+      { name: 'a.jpg', size: 3, type: 'image/jpeg', poster: 'https://example.test/a.jpg', value: 'a.jpg' },
+      { name: 'b.pdf', size: 4, type: 'application/pdf', value: 'b.pdf' },
+    ];
 
-    expect(runtime.get('avatar'), 'Unknown id must yield `null`.').toBeNull();
+    function reset(form) {
+      const event = new Event('reset', { cancelable: true });
+
+      form.dispatchEvent(event);
+
+      return event;
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    test('restores fresh seeded entries after the reset ran', async () => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { entries: seeded });
+      const initial = element.entries;
+
+      reset(document.querySelector('form'));
+      element.entries = [];
+
+      expect(element.entries, 'FilePond resets the list first.').toEqual([]);
+
+      vi.runAllTimers();
+
+      expect(element.entries, 'The seeded entries are listed again.').toEqual(seeded.map(runtime.toEntry));
+      expect(element.entries[0], 'Each reset gets new entry objects.').not.toBe(initial[0]);
+    });
+
+    test('restores the entries of the form named by the `form` attribute', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<form id="owner"></form>'
+        + '<file-pond form="owner"><input type="file" id="cover" name="cover"></file-pond>';
+
+      const element = runtime.create('cover', { entries: seeded });
+
+      element.entries = [];
+      reset(document.getElementById('owner'));
+      vi.runAllTimers();
+
+      expect(element.entries).toEqual(seeded.map(runtime.toEntry));
+    });
+
+    test('restores the entries of the form named by a carried `form` attribute', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<form id="owner"></form>'
+        + '<file-pond form="owner"><input type="file" id="cover" name="cover"></file-pond>';
+
+      const first = runtime.create('cover', { entries: seeded });
+
+      runtime.destroy('cover');
+
+      const second = runtime.create('cover', { entries: seeded });
+
+      first.entries = [];
+      second.entries = [];
+      reset(document.getElementById('owner'));
+      vi.runAllTimers();
+
+      expect(first.entries, 'The destroyed element is left alone.').toEqual([]);
+      expect(second.entries).toEqual(seeded.map(runtime.toEntry));
+    });
+
+    test('keeps the list when the reset is cancelled', async () => {
+      const { runtime } = await load();
+      const form = document.querySelector('form');
+      const element = runtime.create('gallery', { entries: seeded });
+      const current = [{ name: 'new.png' }];
+
+      form.addEventListener('reset', (event) => event.preventDefault());
+      element.entries = current;
+      reset(form);
+      vi.runAllTimers();
+
+      expect(element.entries).toBe(current);
+    });
+
+    test.each([
+      ['no seeded entry', []],
+      ['missing entries', null],
+    ])('keeps the FilePond reset with %s', async (_label, entries) => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { entries });
+
+      element.entries = [];
+      reset(document.querySelector('form'));
+
+      expect(vi.getTimerCount(), 'No restore is scheduled.').toBe(0);
+    });
+
+    test('ignores an element without a form', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<file-pond><input type="file" id="loose" name="loose"></file-pond>';
+
+      const element = runtime.create('loose', { entries: seeded });
+
+      expect(element.form).toBeUndefined();
+      expect(element.entries).toEqual(seeded.map(runtime.toEntry));
+    });
+
+    test('removes the listener on destroy', async () => {
+      const { runtime } = await load();
+      const form = document.querySelector('form');
+
+      runtime.create('gallery', { entries: seeded });
+      runtime.destroy('gallery');
+      reset(form);
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test('cancels a pending restore on destroy', async () => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { entries: seeded });
+
+      reset(document.querySelector('form'));
+      element.entries = [];
+      runtime.destroy('gallery');
+      vi.runAllTimers();
+
+      expect(element.entries).toEqual([]);
+    });
+
+    test('replaces the listener of a replaced instance', async () => {
+      const { runtime } = await load();
+      const first = runtime.create('gallery', { entries: seeded });
+      const second = runtime.create('gallery', { entries: [seeded[1]] });
+
+      first.entries = [];
+      second.entries = [];
+      reset(document.querySelector('form'));
+
+      expect(vi.getTimerCount(), 'One restore is scheduled.').toBe(1);
+
+      vi.runAllTimers();
+
+      expect(first.entries, 'The replaced element is left alone.').toEqual([]);
+      expect(second.entries, 'The new configuration applies.').toEqual([runtime.toEntry(seeded[1])]);
+    });
   });
 
-  test('destroys a created instance', async () => {
-    const runtime = await loadRuntime();
-    const pond = runtime.create('avatar', [], {});
+  describe('toEncodedValue', () => {
+    test('maps a data URL to the encoded shape', async () => {
+      const { runtime } = await load();
+      const entry = { name: 'a.txt', type: 'text/plain', state: { value: 'data:text/plain;base64,aGVsbG8=' } };
 
-    expect(runtime.destroy('avatar'), 'Destroy must report success.').toBe(true);
-    expect(pond.destroy, 'Instance must be destroyed.').toHaveBeenCalledOnce();
-    expect(window.FilePond.destroy, 'The original element must be restored.').toHaveBeenCalledExactlyOnceWith(
-      pond.element,
-    );
-    expect(runtime.get('avatar'), 'Instance must be forgotten.').toBeNull();
-    expect(runtime.destroy('avatar'), 'Second destroy must report nothing to do.').toBe(false);
+      expect(runtime.toEncodedValue(entry)).toEqual({
+        name: 'a.txt',
+        type: 'text/plain',
+        data: 'aGVsbG8=',
+        metadata: {},
+      });
+    });
+
+    test('adds the crop to the metadata', async () => {
+      const { runtime } = await load();
+      const crop = { rect: { x: 1, y: 2, width: 3, height: 4 }, aspectRatio: 1 };
+      const entry = { name: 'a.png', type: 'image/png', state: { crop, value: 'data:image/png;base64,iVBO' } };
+
+      expect(runtime.toEncodedValue(entry)).toEqual({
+        name: 'a.png',
+        type: 'image/png',
+        data: 'iVBO',
+        metadata: { crop },
+      });
+    });
+
+    test.each([
+      ['a stored value', 'uploads/a.png'],
+      ['a pending store', null],
+      ['a missing value', undefined],
+    ])('posts %s unchanged', async (_label, value) => {
+      const { runtime } = await load();
+
+      expect(runtime.toEncodedValue({ name: 'a.png', type: 'image/png', state: { value } })).toBe(value);
+    });
   });
 
-  test('returns `false` when destroying an unknown id', async () => {
-    const runtime = await loadRuntime();
+  describe('files', () => {
+    class FakeDataTransfer {
+      added = [];
 
-    expect(runtime.destroy('avatar'), 'Unknown id must yield `false`.').toBe(false);
+      items = { add: (file) => this.added.push(file) };
+
+      get files() {
+        return { list: this.added };
+      }
+    }
+
+    beforeEach(() => {
+      globalThis.DataTransfer = FakeDataTransfer;
+    });
+
+    afterEach(() => {
+      delete globalThis.DataTransfer;
+    });
+
+    test('lists the files of the entries in order', async () => {
+      const { runtime } = await load();
+      const first = new File(['a'], 'a.png', { type: 'image/png' });
+      const second = new File(['b'], 'b.pdf', { type: 'application/pdf' });
+
+      const files = runtime.toFileList([
+        { name: 'a.png', file: first },
+        { name: 'kept.png', state: { value: 'kept.png' } },
+        { name: 'blob', file: new Blob(['c']) },
+        { name: 'b.pdf', file: second },
+      ]);
+
+      expect(files).toEqual({ list: [first, second] });
+    });
+
+    test('exposes the current files on the element', async () => {
+      const { runtime } = await load();
+      const file = new File(['a'], 'a.png', { type: 'image/png' });
+
+      const element = runtime.create('avatar');
+
+      element.currentEntries = [];
+
+      expect(element.files, 'An empty list has no files.').toEqual({ list: [] });
+
+      element.currentEntries = [{ name: 'a.png', file }];
+
+      expect(element.files, 'The list follows the current entries.').toEqual({ list: [file] });
+    });
+  });
+
+  describe('createTemplate', () => {
+    test('adds the image view with the edit button only', async () => {
+      const { runtime } = await load();
+      const serialized = JSON.stringify(runtime.createTemplate(false));
+
+      expect(serialized).toContain('"button-media-edit"');
+      expect(serialized).not.toContain('button-media-reset');
+    });
+
+    test('creates a new template for each element', async () => {
+      const { runtime } = await load();
+
+      runtime.createTemplate(true);
+
+      const template = runtime.createTemplate(false);
+
+      expect(nodeExists(template, 'entry-store-state')).toBe(true);
+      expect(nodeExists(template, 'file-store-spring')).toBe(true);
+    });
   });
 });

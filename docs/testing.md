@@ -1,12 +1,11 @@
 # Testing
 
 This package provides a consistent set of [Composer](https://getcomposer.org/) scripts for local validation, plus
-[npm](https://www.npmjs.com/) scripts for the JavaScript runtime and Cropper.js adapter.
+[npm](https://www.npmjs.com/) scripts for the JavaScript runtime, the Cropper.js extension, and the prebuilt bundle.
 
 These are package development checks. Keep the repository's Foxy manager set to `npm` and use its Node.js toolchain for
-Vitest, Stryker, and esbuild. Applications consuming the published extension can install its ready-to-serve assets with
-Foxy's native PHP manager; see [installation](installation.md). Native installation does not replace this development
-toolchain.
+Vitest, Stryker, esbuild, and Playwright. Applications consuming the published extension use the committed bundle in
+`src/asset/dist` and need none of these tools; see [installation](installation.md).
 
 Tool references:
 
@@ -15,12 +14,13 @@ Tool references:
 - [Composer Require Checker](https://github.com/maglnet/ComposerRequireChecker) for dependency definition checks.
 - [Easy Coding Standard (ECS)](https://github.com/easy-coding-standard/easy-coding-standard) for coding standards.
 - [EditorConfig Checker](https://github.com/editorconfig-checker/editorconfig-checker) for EditorConfig compliance.
-- [esbuild](https://esbuild.github.io/) for minified assets.
+- [esbuild](https://esbuild.github.io/) for the bundled and minified assets.
 - [Gitleaks](https://github.com/gitleaks/gitleaks) for secret scanning.
 - [Infection](https://infection.github.io/) for mutation testing.
 - [Markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2) for Markdown linting.
 - [PHPStan](https://phpstan.org/) for static analysis.
 - [PHPUnit](https://phpunit.de/) for unit tests.
+- [Playwright](https://playwright.dev/) for the local browser smoke test.
 - [Prettier](https://prettier.io/) for Markdown and YAML formatting checks.
 - [Rector](https://github.com/rectorphp/rector) for automated refactoring.
 - [StrykerJS](https://stryker-mutator.io/) for JavaScript mutation testing.
@@ -84,7 +84,7 @@ Thresholds, thread count and memory options live in `infection.json5`. CI enforc
 
 CI runs actionlint, codespell, EditorConfig Checker, markdownlint-cli2, Prettier and yamllint through the shared quality
 workflow. It uses the shared configuration with FilePond-specific spelling exceptions and EditorConfig Checker
-exclusions for minified assets and the npm lockfile. The repository's formatting rules remain in `.editorconfig`.
+exclusions for generated assets and the npm lockfile. The repository's formatting rules remain in `.editorconfig`.
 
 To lint workflows locally, make actionlint and ShellCheck available on `PATH`:
 
@@ -149,7 +149,11 @@ composer static -- --memory-limit=512M
 ## JavaScript tests (Vitest)
 
 Install the Node.js toolchain (see `.nvmrc`) and run the tests in `tests/js` with 100% line, branch, and function
-coverage thresholds.
+coverage thresholds. They cover the runtime, the extension registry, the encoded store, and the Cropper.js extension;
+the `<file-pond>` element itself is mocked, because jsdom cannot run it. `tests/support/extension-option-keys.json`
+lists the extension option keys the widget derives from its typed properties: PHPUnit checks that the widget emits
+exactly these keys, and Vitest checks that the installed FilePond extensions declare them, so an upstream rename fails a
+test.
 
 ```bash
 npm ci
@@ -165,13 +169,32 @@ npm run test:mutation
 The Stryker Vitest runner supports Vitest 5's
 [`>` test-name separator](https://vitest.dev/guide/migration/#testnamepattern-matches-the-joined-full-name).
 
-## Minified assets
+## Built assets
 
-Regenerate the committed `*.min.js` and `*.min.css` files after editing `src/asset/widget` or `src/asset/cropper`. The
-`assets` workflow fails when the committed files differ from a fresh build.
+`npm run build` bundles FilePond 5, the extensions the runtime uses, Cropper.js, and `src/asset/widget` and
+`src/asset/cropper` into `src/asset/dist` (readable and minified script and stylesheet, plus the FilePond worker
+scripts), and writes every upstream FilePond locale as a PHP file to `src/i18n/locale`. It never writes the
+package-maintained `hy-am.php` and `ru-ru.php`, which must keep the keys, structure and placeholders of `en-gb.php`
+(checked by `FilePondLocaleTest`). Run the build after editing the JavaScript or CSS sources, or after updating the
+`filepond` or `cropperjs` packages, and commit the output. The build is deterministic; the `assets` workflow runs the
+JavaScript tests, JavaScript mutation testing, and the build, and fails when the committed files differ from a fresh
+build.
 
 ```bash
 npm run build
 ```
+
+## Browser smoke test (Playwright)
+
+`tests/browser` drives the built minified bundle in headless Chromium: it serves a fixture page with `php -S`, adds
+files, edits a crop, and submits the form in multipart and encoded mode. Run it locally after `npm run build`; CI does
+not run it.
+
+```bash
+npm run test:browser
+```
+
+The test needs PHP on `PATH` and a Chromium binary: `CHROMIUM_PATH`, the Playwright browser when installed
+(`npx playwright install chromium`), or `/usr/bin/chromium`.
 
 [Back to documentation](../README.md#documentation)

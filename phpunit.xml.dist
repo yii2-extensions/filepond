@@ -14,6 +14,10 @@
     <bootstrap class="yii2\extensions\filepond\tests\support\MockerExtension"/>
   </extensions>
 
+  <php>
+    <ini name="memory_limit" value="512M"/>
+  </php>
+
   <testsuites>
     <testsuite name="Yii2Extensions-FilePond">
       <directory>tests</directory>

@@ -30,8 +30,9 @@
     <em>Cropper.js image editing, previews, client and server validation, no jQuery</em>
 </p>
 
-File uploads with image previews, a Cropper.js editor, and server-side validation and storage helpers. The widget
-initializes FilePond without jQuery and loads only enabled plugin assets.
+File uploads built on FilePond 5, with image previews, a Cropper.js crop editor, and server-side validation, cropping,
+and storage helpers. The widget ships one prebuilt script and stylesheet, needs no jQuery, npm, or Foxy, and posts
+regular multipart uploads by default.
 
 ![FilePond widget with the Cropper.js editor](docs/images/filepond.png)
 
@@ -46,74 +47,157 @@ initializes FilePond without jQuery and loads only enabled plugin assets.
 
 ### Installation
 
-Requires the `fileinfo` extension. Foxy 0.4's native manager installs the frontend assets without Node.js or npm; it
-requires PHP `zlib` and Composer 2.10.2+.
+Requires the `fileinfo` extension. FilePond 5 runs in current browsers, about Chrome 110, Firefox 115, Safari 16.4, or
+later.
 
-Set the manager in the application's root `composer.json` before installing:
+```bash
+composer require yii2-extensions/filepond:^0.3
+```
 
-```json
+The package publishes its own prebuilt FilePond 5 bundle, so no Node.js, npm, Foxy, or `@npm` alias is needed. See
+[installation](https://github.com/yii2-extensions/filepond/blob/main/docs/installation.md) for the bootstrap,
+translations, browser support, and Content Security Policy. When upgrading from 0.3 or earlier, read the
+[upgrade guide](https://github.com/yii2-extensions/filepond/blob/main/UPGRADE.md).
+
+### Usage
+
+A profile page: the signed-in user uploads an avatar, crops it to a square in the browser, and can keep the current one
+on later edits. The browser only records the crop rectangle; the server validates the original bytes, crops and stores
+the result.
+
+```php
+use yii\base\Model;
+
+final class AvatarForm extends Model
 {
-  "config": {
-    "foxy": {
-      "manager": "native"
+    public mixed $avatar = null;
+    public string|null $avatarCrop = null;
+
+    public function rules(): array
+    {
+        return [
+            // Checked on the uploaded bytes with finfo. Optional, so the user can keep the current avatar.
+            [
+                ['avatar'],
+                'image',
+                'extensions' => [
+                    'jpg',
+                    'jpeg',
+                    'png',
+                    'webp',
+                ],
+                'mimeTypes' => [
+                    'image/jpeg',
+                    'image/png',
+                    'image/webp',
+                ],
+                'maxSize' => 2_000_000,
+            ],
+            [
+                ['avatarCrop'],
+                'string',
+            ],
+        ];
     }
-  }
 }
 ```
 
-```bash
-composer config allow-plugins.php-forge/foxy true
-composer require php-forge/foxy:^0.4 yii2-extensions/filepond:^0.2
-```
-
-Foxy installs FilePond, its plugins, and Cropper.js in `node_modules` beside the application's `package.json`. Commit
-the generated `foxy.lock` with the application's Composer files. Point Yii's `@npm` alias at that directory;
-`@app/node_modules` is correct only when the application `basePath` is the Composer project root. See
-[installation](https://github.com/yii2-extensions/filepond/blob/main/docs/installation.md) for alias configuration,
-existing npm projects, and asset delivery.
-
-### Basic usage
-
-Place this in a Yii view, select a raster image, and edit it with a fixed square selection:
+The view renders `<file-pond>` with a square crop editor and seeds the stored avatar, so the form opens with it listed:
 
 ```php
+<?php
+
+use yii\helpers\{Html, Url};
+use yii\widgets\ActiveForm;
 use yii2\extensions\filepond\FilePond;
 
-echo FilePond::widget(
-    [
-        'name' => 'avatar',
-        'acceptedFileTypes' => ['image/jpeg', 'image/png', 'image/webp'],
-        'allowImageEdit' => true,
-        'allowImageTransform' => true,
-        'imageCropAspectRatio' => '1:1',
-        'cropper' => ['aspectRatios' => ['1:1']],
-        'maxFileSize' => '2MB',
-        'config' => ['imageEditInstantEdit' => true],
-    ],
-);
+?>
+<?php $form = ActiveForm::begin(['options' => ['enctype' => 'multipart/form-data']]) ?>
+    <?= $form->field($model, 'avatar')->widget(
+        FilePond::class,
+        [
+            'acceptedFileTypes' => [
+                'image/jpeg',
+                'image/png',
+                'image/webp',
+            ],
+            'maxFileSize' => '2MB',
+            // The edit button of the preview opens Cropper.js; only the rectangle is posted, in avatarCrop.
+            'crop' => true,
+            'cropAspectRatio' => '1:1',
+            'cropper' => ['aspectRatios' => ['1:1']],
+            'cropInputName' => Html::getInputName($model, 'avatarCrop'),
+            // While listed, the stored avatar posts its identifier instead of a file.
+            'entries' => $user->avatarId === null ? [] : [
+                [
+                    'name' => 'avatar.png',
+                    'size' => $user->avatarSize,
+                    'type' => 'image/png',
+                    'poster' => Url::to(['avatar/view']),
+                    'value' => $user->avatarId,
+                ],
+            ],
+        ],
+    ) ?>
+    <?= Html::submitButton('Save') ?>
+<?php ActiveForm::end() ?>
 ```
 
-The editor opens when an image is added and offers only the `1:1` ratio preset. Image Transform applies the confirmed
-crop before form submission. Previewing a crop alone does not change the uploaded bytes. To receive, validate, and store
-the image, follow the [complete upload workflow](https://github.com/yii2-extensions/filepond/blob/main/docs/uploads.md).
+The controller action keeps the stored avatar, or validates, crops and saves the new one:
+
+```php
+use yii\web\UploadedFile;
+use yii2\extensions\filepond\file\{EncodedFile, FileSaver, ImageCropper};
+
+$model = new AvatarForm();
+
+if ($model->load(Yii::$app->request->post())) {
+    // The kept value is trusted only when it is the identifier of this user's record.
+    $keepCurrent = $user->avatarId !== null && $model->avatar === $user->avatarId;
+
+    $model->avatar = UploadedFile::getInstance($model, 'avatar');
+
+    if ($model->validate() && $model->avatar instanceof UploadedFile) {
+        // Attaches the crop rectangle whose file name and size match the upload.
+        $file = EncodedFile::fromUploadedFiles([$model->avatar], $model->avatarCrop)[0];
+
+        // Returns the file unchanged when the user did not crop it; the limits reject oversized sources.
+        $cropped = (new ImageCropper(maxPixels: 1_048_576, maxDimension: 2048, maxInputBytes: 2_000_000))->crop($file);
+
+        // Server-chosen base name; the extension follows the detected content.
+        $path = (new FileSaver('@runtime/uploads/avatars'))->save($cropped, 'avatar-' . bin2hex(random_bytes(16)));
+    } elseif (!$model->hasErrors() && !$keepCurrent) {
+        $model->addError('avatar', 'Please upload an avatar.');
+    }
+}
+```
+
+`EncodedFile::fromUploadedFiles()` throws `InvalidArgumentException` for a malformed crop field, and `ImageCropper` and
+`FileSaver` throw `RuntimeException` when an image cannot be read, cropped or written; the
+[upload workflow](https://github.com/yii2-extensions/filepond/blob/main/docs/uploads.md) shows the complete controller,
+with access control and error handling. Set `encoded` to post each file as a JSON payload validated by
+`EncodedFileValidator` instead; the
+[Usage Examples](https://github.com/yii2-extensions/filepond/blob/main/docs/examples.md) cover it, multiple files and
+image transforms.
 
 ## Documentation
 
-Practical guides and runnable examples for uploads, plugins, and image editing.
+Practical guides and runnable examples for uploads, extensions, and image editing.
 
-- 📚 [Installation Guide](https://github.com/yii2-extensions/filepond/blob/main/docs/installation.md): native Composer
-  setup, asset paths, translations, and assets.
-- ⚙️ [Configuration Guide](https://github.com/yii2-extensions/filepond/blob/main/docs/configuration.md): option
-  precedence, plugins, and editor behavior.
+- 📚 [Installation Guide](https://github.com/yii2-extensions/filepond/blob/main/docs/installation.md): requirements,
+  browser support, translations, and Content Security Policy.
+- ⚙️ [Configuration Guide](https://github.com/yii2-extensions/filepond/blob/main/docs/configuration.md): property
+  reference, FilePond 5 extensions, locale, styling, and the crop editor.
 - 💡 [Usage Examples](https://github.com/yii2-extensions/filepond/blob/main/docs/examples.md): runnable widgets and
   helper demonstrations.
 - 🧪 [Testing Guide](https://github.com/yii2-extensions/filepond/blob/main/docs/testing.md): development checks.
-- 📤 [Upload Workflow](https://github.com/yii2-extensions/filepond/blob/main/docs/uploads.md): active form, server
-  validation, cropping, and storage.
+- 📤 [Upload Workflow](https://github.com/yii2-extensions/filepond/blob/main/docs/uploads.md): active form, multipart
+  and encoded submission, server validation, cropping, and storage.
 
-Server validation inspects decoded bytes rather than trusting the browser's MIME type. List raster MIME types explicitly
-when serving uploads from your origin: `image/*` also accepts SVG. Encoded uploads increase request size; configure the
-application's request limits as explained in the upload guide.
+Client validation only improves feedback; validate every upload on the server. `EncodedFileValidator` inspects decoded
+bytes rather than trusting the browser's MIME type. List raster MIME types explicitly when serving uploads from your
+origin: `image/*` also accepts SVG. Encoded uploads increase request size; configure the application's request limits as
+explained in the upload guide.
 
 The guides and the [API reference](https://yii2-framework.github.io/docs/extensions/filepond/reference/) generated from
 the PHPDoc in `src/` are published at <https://yii2-framework.github.io/docs/extensions/filepond/>.
@@ -126,7 +210,7 @@ of a page by appending `index.md` to its URL. The
 verification.
 
 - 🤖 [`yii2-filepond-uploads` skill](https://github.com/yii2-extensions/filepond/blob/main/docs/agents.md): FilePond
-  widget options and image editing, Foxy asset setup, and server validation, cropping and storage of encoded uploads.
+  widget options and crop editing, and server validation, cropping and storage of multipart and encoded uploads.
 - 🧭 [`yii2-framework` skill](https://yii2-framework.github.io/docs/guide/skills/yii2-framework/): Yii 22.0 application
   conventions.
 

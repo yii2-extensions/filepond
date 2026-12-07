@@ -32,9 +32,9 @@ use function pathinfo;
 /**
  * Applies the crop rectangle stored by the Cropper.js editor to an image on the server with GD.
  *
- * Use it when the Image Transform plugin is disabled, so the browser uploads the original image and the server
- * produces the cropped file from `metadata.crop.rect`. JPEG orientation metadata is honored before cropping when the
- * `exif` extension is available, matching the orientation the editor displayed. Source byte, axis, and pixel limits
+ * The browser posts the original image with its crop state, and the server produces the cropped file from
+ * `metadata.crop.rect`, for encoded payloads and multipart uploads alike. JPEG orientation metadata is honored before
+ * cropping when the `exif` extension is available, matching the orientation the editor displayed. Source byte, axis, and pixel limits
  * are required; configure them from the application's processing budget. They do not impose a hard process-memory cap.
  */
 final readonly class ImageCropper
@@ -75,9 +75,13 @@ final readonly class ImageCropper
         private int $maxInputBytes,
         private int $quality = 90,
     ) {
-        foreach (
-            ['maxPixels' => $maxPixels, 'maxDimension' => $maxDimension, 'maxInputBytes' => $maxInputBytes] as $name => $limit
-        ) {
+        $limits = [
+            'maxPixels' => $maxPixels,
+            'maxDimension' => $maxDimension,
+            'maxInputBytes' => $maxInputBytes,
+        ];
+
+        foreach ($limits as $name => $limit) {
             if ($limit < 1) {
                 throw new InvalidArgumentException(
                     Message::INVALID_IMAGE_PROCESSING_LIMIT->getMessage($name),

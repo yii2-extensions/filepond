@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 use yii2\extensions\filepond\exception\Message;
 use yii2\extensions\filepond\file\EncodedFile;
 
+use function array_map;
 use function base64_encode;
 use function json_decode;
 use function json_encode;
@@ -26,7 +27,10 @@ final class EncodedFileTest extends TestCase
 
     public function testCropRectangleIsNullWhenMissingOrInvalid(): void
     {
-        $base = ['name' => 'a.png', 'data' => base64_encode(self::PNG)];
+        $base = [
+            'name' => 'a.png',
+            'data' => base64_encode(self::PNG),
+        ];
 
         self::assertNull(
             EncodedFile::fromArray($base)->getCropRectangle(),
@@ -123,7 +127,12 @@ final class EncodedFileTest extends TestCase
 
     public function testFromArrayDefaultsOptionalKeys(): void
     {
-        $file = EncodedFile::fromArray(['name' => 'notes', 'data' => base64_encode('text')]);
+        $file = EncodedFile::fromArray(
+            [
+                'name' => 'notes',
+                'data' => base64_encode('text'),
+            ],
+        );
 
         self::assertSame(
             '',
@@ -168,10 +177,25 @@ final class EncodedFileTest extends TestCase
 
     public function testFromInputHandlesStringsAndArrays(): void
     {
-        $json = json_encode(['name' => 'a.txt', 'data' => base64_encode('a')], JSON_THROW_ON_ERROR);
+        $json = json_encode(
+            [
+                'name' => 'a.txt',
+                'data' => base64_encode('a'),
+            ],
+            JSON_THROW_ON_ERROR,
+        );
 
         $single = EncodedFile::fromInput($json);
-        $multiple = EncodedFile::fromInput([$json, '', ['name' => 'b.txt', 'data' => base64_encode('b')]]);
+        $multiple = EncodedFile::fromInput(
+            [
+                $json,
+                '',
+                [
+                    'name' => 'b.txt',
+                    'data' => base64_encode('b'),
+                ],
+            ],
+        );
 
         self::assertCount(
             1,
@@ -197,8 +221,19 @@ final class EncodedFileTest extends TestCase
 
     public function testMimeTypeIsDetectedFromContent(): void
     {
-        $png = EncodedFile::fromArray(['name' => 'a.txt', 'type' => 'text/plain', 'data' => base64_encode(self::PNG)]);
-        $text = EncodedFile::fromArray(['name' => 'a.png', 'data' => base64_encode(str_repeat('hello ', 10))]);
+        $png = EncodedFile::fromArray(
+            [
+                'name' => 'a.txt',
+                'type' => 'text/plain',
+                'data' => base64_encode(self::PNG),
+            ],
+        );
+        $text = EncodedFile::fromArray(
+            [
+                'name' => 'a.png',
+                'data' => base64_encode(str_repeat('hello ', 10)),
+            ],
+        );
 
         self::assertSame(
             'image/png',
@@ -212,6 +247,103 @@ final class EncodedFileTest extends TestCase
         );
     }
 
+    public function testPartitionHandlesEmptyValues(): void
+    {
+        $inputs = [
+            null,
+            '',
+            [],
+            [
+                '',
+                null,
+            ],
+        ];
+
+        foreach ($inputs as $input) {
+            self::assertSame(
+                ['files' => [], 'values' => []],
+                EncodedFile::partition($input),
+                'Empty input must yield no files and no values.',
+            );
+        }
+    }
+
+    public function testPartitionParsesSingleStrings(): void
+    {
+        $json = json_encode(
+            [
+                'name' => 'a.txt',
+                'data' => base64_encode('a'),
+            ],
+            JSON_THROW_ON_ERROR,
+        );
+
+        $payload = EncodedFile::partition($json);
+
+        self::assertSame(
+            ['kept.jpg'],
+            EncodedFile::partition('kept.jpg')['values'],
+            'A plain string must be a kept value.',
+        );
+        self::assertSame(
+            [],
+            EncodedFile::partition('kept.jpg')['files'],
+            'A plain string must not yield a file.',
+        );
+        self::assertSame(
+            [],
+            $payload['values'],
+            'A JSON object string must not be a kept value.',
+        );
+        self::assertSame(
+            'a.txt',
+            $payload['files'][0]->name ?? null,
+            'A JSON object string must be decoded.',
+        );
+    }
+
+    public function testPartitionSeparatesPayloadsFromKeptValues(): void
+    {
+        $first = json_encode(
+            [
+                'name' => 'a.txt',
+                'data' => base64_encode('a'),
+            ],
+            JSON_THROW_ON_ERROR
+        );
+        $second = json_encode(
+            [
+                'name' => 'b.txt',
+                'data' => base64_encode('b'),
+            ],
+            JSON_THROW_ON_ERROR
+        );
+
+        $result = EncodedFile::partition(
+            [
+                $first,
+                '',
+                " \n{$second}",
+                ['name' => 'c.txt', 'data' => base64_encode('c')],
+                null,
+                'uploads/d.jpg',
+                ' e.png',
+                '["f"]',
+            ],
+        );
+
+        self::assertSame(
+            ['uploads/d.jpg', ' e.png', '["f"]'],
+            $result['values'],
+            'Strings that do not start with a JSON object must be kept values, unchanged and in order.',
+        );
+        self::assertSame(
+            ['a', 'b', 'c'],
+            array_map(static fn(EncodedFile $file): string => $file->getData(), $result['files']),
+            'Payloads, including padded JSON strings and decoded arrays, must be parsed in order.',
+        );
+    }
+
     public function testThrowInvalidArgumentExceptionForInvalidBase64(): void
     {
         $this->expectException(InvalidArgumentException::class);
@@ -219,7 +351,12 @@ final class EncodedFileTest extends TestCase
             Message::ENCODED_FILE_INVALID_BASE64->getMessage(),
         );
 
-        EncodedFile::fromArray(['name' => 'a.txt', 'data' => '***']);
+        EncodedFile::fromArray(
+            [
+                'name' => 'a.txt',
+                'data' => '***',
+            ],
+        );
     }
 
     public function testThrowInvalidArgumentExceptionForInvalidDataType(): void
@@ -229,7 +366,12 @@ final class EncodedFileTest extends TestCase
             Message::ENCODED_FILE_INVALID_KEY->getMessage('data', 'string'),
         );
 
-        EncodedFile::fromArray(['name' => 'a.txt', 'data' => ['x']]);
+        EncodedFile::fromArray(
+            [
+                'name' => 'a.txt',
+                'data' => ['x'],
+            ]
+        );
     }
 
     public function testThrowInvalidArgumentExceptionForInvalidJson(): void
@@ -251,7 +393,13 @@ final class EncodedFileTest extends TestCase
             Message::ENCODED_FILE_INVALID_KEY->getMessage('metadata', 'array'),
         );
 
-        EncodedFile::fromArray(['name' => 'a.txt', 'data' => base64_encode('a'), 'metadata' => 'x']);
+        EncodedFile::fromArray(
+            [
+                'name' => 'a.txt',
+                'data' => base64_encode('a'),
+                'metadata' => 'x',
+            ],
+        );
     }
 
     public function testThrowInvalidArgumentExceptionForInvalidNameType(): void
@@ -264,6 +412,23 @@ final class EncodedFileTest extends TestCase
         EncodedFile::fromArray(['data' => base64_encode('a')]);
     }
 
+    public function testThrowInvalidArgumentExceptionForInvalidPartitionPayload(): void
+    {
+        json_decode('{"name":');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage(
+            Message::ENCODED_FILE_INVALID_JSON->getMessage(json_last_error_msg()),
+        );
+
+        EncodedFile::partition(
+            [
+                'kept.jpg',
+                '{"name":',
+            ],
+        );
+    }
+
     public function testThrowInvalidArgumentExceptionForInvalidTypeType(): void
     {
         $this->expectException(InvalidArgumentException::class);
@@ -271,7 +436,13 @@ final class EncodedFileTest extends TestCase
             Message::ENCODED_FILE_INVALID_KEY->getMessage('type', 'string'),
         );
 
-        EncodedFile::fromArray(['name' => 'a.txt', 'type' => 1, 'data' => base64_encode('a')]);
+        EncodedFile::fromArray(
+            [
+                'name' => 'a.txt',
+                'type' => 1,
+                'data' => base64_encode('a'),
+            ],
+        );
     }
 
     public function testThrowInvalidArgumentExceptionForJsonScalar(): void
@@ -282,6 +453,18 @@ final class EncodedFileTest extends TestCase
         );
 
         EncodedFile::fromJson('42');
+    }
+
+    public function testThrowInvalidArgumentExceptionForPlainValueInStrictInput(): void
+    {
+        json_decode('kept.jpg');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage(
+            Message::ENCODED_FILE_INVALID_JSON->getMessage(json_last_error_msg()),
+        );
+
+        EncodedFile::fromInput(['kept.jpg']);
     }
 
     public function testThrowInvalidArgumentExceptionForScalarInput(): void
@@ -304,10 +487,35 @@ final class EncodedFileTest extends TestCase
         EncodedFile::fromInput([true]);
     }
 
+    public function testThrowInvalidArgumentExceptionForScalarPartitionInput(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage(
+            Message::ENCODED_FILE_INVALID_PAYLOAD->getMessage('float'),
+        );
+
+        EncodedFile::partition(1.5);
+    }
+
+    public function testThrowInvalidArgumentExceptionForScalarPartitionListEntry(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage(
+            Message::ENCODED_FILE_INVALID_PAYLOAD->getMessage('int'),
+        );
+
+        EncodedFile::partition(['kept.jpg', 7]);
+    }
+
     public function testWithDataReplacesContentAndKeepsMetadata(): void
     {
         $file = EncodedFile::fromArray(
-            ['name' => 'a.png', 'type' => 'image/png', 'data' => base64_encode('a'), 'metadata' => ['k' => 'v']],
+            [
+                'name' => 'a.png',
+                'type' => 'image/png',
+                'data' => base64_encode('a'),
+                'metadata' => ['k' => 'v'],
+            ],
         );
 
         $same = $file->withData('bb');

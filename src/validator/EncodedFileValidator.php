@@ -22,21 +22,33 @@ use function strtolower;
 use function trim;
 
 /**
- * Validates FilePond File Encode payloads by inspecting the decoded content on the server.
+ * Validates the JSON payloads posted by the FilePond widget in encoded mode by inspecting the decoded content on the
+ * server.
  *
  * Extensions are checked against the client file name, MIME types against the bytes through `finfo`, and sizes
- * against the decoded content, so client-side plugin settings are never trusted. The inherited {@see $message}, shown
- * for a malformed payload, defaults to a translated message of the `yii.filepond` category.
+ * against the decoded content, so client-side validation settings are never trusted. Multipart uploads are validated
+ * with Yii's `FileValidator` or `ImageValidator` instead. {@see $allowValues} accepts the plain values that seeded
+ * entries post for kept files. The inherited {@see $message}, shown for a malformed payload, defaults to a translated
+ * message of the `yii.filepond` category.
  */
 final class EncodedFileValidator extends Validator
 {
+    /**
+     * Whether plain string values are accepted as kept files.
+     *
+     * In encoded mode the widget posts, next to the JSON payloads of new files, the `value` string of each seeded
+     * entry still in the list. When enabled, the value is split with {@see EncodedFile::partition()}: kept values count
+     * toward {@see $maxFiles} and satisfy a required attribute, and only the payloads are validated. When disabled,
+     * any value that is not a payload fails with {@see $message}.
+     */
+    public bool $allowValues = false;
     /**
      * @var list<string>|string|null Allowed lowercase extensions, as a list or a comma-separated string, or `null`
      * to accept any extension.
      */
     public array|string|null $extensions = null;
     /**
-     * Maximum number of files, or `0` for no limit.
+     * Maximum number of files, including kept values when {@see $allowValues} is enabled, or `0` for no limit.
      */
     public int $maxFiles = 1;
     /**
@@ -170,6 +182,8 @@ final class EncodedFileValidator extends Validator
     /**
      * Validates the decoded payloads against the file count, size, extension, and MIME type rules.
      *
+     * With {@see $allowValues}, kept values count as files but are not validated further.
+     *
      * @param mixed $value Request value of the FilePond input.
      *
      * @return array{0: string, 1: array<string, mixed>}|null Error message and parameters, or `null` when valid.
@@ -177,16 +191,20 @@ final class EncodedFileValidator extends Validator
     protected function validateValue($value): array|null
     {
         try {
-            $files = EncodedFile::fromInput($value);
+            ['files' => $files, 'values' => $values] = $this->allowValues
+                ? EncodedFile::partition($value)
+                : ['files' => EncodedFile::fromInput($value), 'values' => []];
         } catch (InvalidArgumentException) {
             return [is_string($this->message) ? $this->message : '', []];
         }
 
-        if ($files === []) {
+        $count = count($files) + count($values);
+
+        if ($count === 0) {
             return [$this->uploadRequired, []];
         }
 
-        if ($this->maxFiles > 0 && count($files) > $this->maxFiles) {
+        if ($this->maxFiles > 0 && $count > $this->maxFiles) {
             return [$this->tooMany, ['limit' => $this->maxFiles]];
         }
 
@@ -277,14 +295,20 @@ final class EncodedFileValidator extends Validator
         if (is_array($this->extensions) && !in_array($file->getExtension(), $this->extensions, true)) {
             return [
                 $this->wrongExtension,
-                ['file' => $file->name, 'extensions' => implode(', ', $this->extensions)],
+                [
+                    'file' => $file->name,
+                    'extensions' => implode(', ', $this->extensions),
+                ],
             ];
         }
 
         if (is_array($this->mimeTypes) && !self::matchesMimeType($file->getMimeType(), $this->mimeTypes)) {
             return [
                 $this->wrongMimeType,
-                ['file' => $file->name, 'mimeTypes' => implode(', ', $this->mimeTypes)],
+                [
+                    'file' => $file->name,
+                    'mimeTypes' => implode(', ', $this->mimeTypes),
+                ],
             ];
         }
 

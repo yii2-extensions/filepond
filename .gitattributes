@@ -30,6 +30,14 @@
 /src/asset/**/*.min.css linguist-generated=true -diff
 /src/asset/**/*.min.js  linguist-generated=true -diff
 
+# generated runtime assets (built by `npm run build`, shipped in the package archive)
+/src/asset/dist/**           linguist-generated=true -diff
+/src/i18n/locale/*.php       linguist-generated=true -diff
+
+# package-maintained locales (written by hand, reviewed as regular source)
+/src/i18n/locale/hy-am.php   linguist-generated=false diff
+/src/i18n/locale/ru-ru.php   linguist-generated=false diff
+
 # exclude files from the archive
 .agents                         export-ignore
 .claude                         export-ignore
@@ -56,11 +64,16 @@
 /infection.json*                export-ignore
 /internal                       export-ignore
 /phpstan*.neon*                 export-ignore
+/package.json                   export-ignore
+/package-lock.json              export-ignore
 /phpunit.xml.dist               export-ignore
 /rector.php                     export-ignore
+/stryker.config.mjs             export-ignore
 /runtime                        export-ignore
 /tests                          export-ignore
+/tools                          export-ignore
 /vendor                         export-ignore
+/vitest.config.mjs              export-ignore
 
 # avoid merge conflicts in CHANGELOG
 # https://about.gitlab.com/2015/02/10/gitlab-reduced-merge-conflicts-by-90-percent-with-changelog-placeholders/

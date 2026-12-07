@@ -61,8 +61,8 @@ final class BootstrapTest extends TestCase
         (new Bootstrap())->bootstrap(Yii::$app);
 
         self::assertSame(
-            'El archivo es demasiado grande',
-            Yii::t(FilePond::TRANSLATION_CATEGORY, 'File is too large'),
+            'Editar imagen',
+            Yii::t(FilePond::TRANSLATION_CATEGORY, 'Edit image'),
             'Messages must resolve from the package translations.',
         );
     }

@@ -4,40 +4,39 @@ declare(strict_types=1);
 
 namespace yii2\extensions\filepond\asset;
 
+use yii\web\AssetBundle;
+
 /**
- * Delivers the FilePond core library.
+ * Delivers the bundled FilePond 5 runtime, its extensions, Cropper.js, and the widget styles as one script and one
+ * stylesheet.
  *
- * @see https://pqina.nl/filepond/
+ * The files are built into the `dist` directory at release time, so applications need no npm packages at runtime. The
+ * whole directory is published, including the `workers` scripts that the `workersUrl` widget option can point to under
+ * a strict Content Security Policy.
  */
-final class FilePondAsset extends AbstractNpmAsset
+final class FilePondAsset extends AssetBundle
 {
     /**
-     * Returns the npm package that ships the FilePond core library.
-     *
-     * @return string npm package name.
+     * Whether to serve the minified files, or `null` to serve them outside debug mode.
      */
-    protected function package(): string
-    {
-        return 'filepond';
-    }
+    public bool|null $minified = null;
+    /**
+     * Published source directory of the built bundle.
+     */
+    public $sourcePath = __DIR__ . '/dist';
 
     /**
-     * Returns the FilePond core script file name.
-     *
-     * @return list<string> Script file names.
+     * Selects the readable or minified script and stylesheet.
      */
-    protected function scripts(): array
+    public function init(): void
     {
-        return ['filepond.js'];
-    }
+        $this->minified ??= !YII_DEBUG;
 
-    /**
-     * Returns the FilePond core stylesheet file name.
-     *
-     * @return list<string> Stylesheet file names.
-     */
-    protected function styles(): array
-    {
-        return ['filepond.css'];
+        $suffix = $this->minified ? '.min' : '';
+
+        $this->css = ["yii2-filepond{$suffix}.css"];
+        $this->js = ["yii2-filepond{$suffix}.js"];
+
+        parent::init();
     }
 }

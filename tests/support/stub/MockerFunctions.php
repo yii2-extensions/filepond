@@ -13,7 +13,7 @@ use function is_resource;
 use function is_string;
 
 /**
- * Stateful stub for internal functions mocked in the `file` namespace.
+ * Stateful stub for internal functions mocked in the `file` and `i18n` namespaces.
  *
  * Each function delegates to the native implementation unless a test registers an override through
  * {@see MockerFunctions::override()}.
@@ -25,6 +25,10 @@ final class MockerFunctions
      */
     private static array $arguments = [];
     /**
+     * @var array<string, int> Number of calls, keyed by function name.
+     */
+    private static array $calls = [];
+    /**
      * @var array<string, mixed> Return values keyed by function name.
      */
     private static array $overrides = [];
@@ -35,6 +39,14 @@ final class MockerFunctions
     public static function argumentType(string $function): string|null
     {
         return self::$arguments[$function] ?? null;
+    }
+
+    /**
+     * Returns the number of calls of a mocked function since the last reset.
+     */
+    public static function calls(string $function): int
+    {
+        return self::$calls[$function] ?? 0;
     }
 
     /**
@@ -181,12 +193,25 @@ final class MockerFunctions
         self::$overrides[$function] = $value;
     }
 
+    public static function realpath(string $path): string|false
+    {
+        self::$calls['realpath'] = self::calls('realpath') + 1;
+
+        if (array_key_exists('realpath', self::$overrides)) {
+            /** @var false|string */
+            return self::$overrides['realpath'];
+        }
+
+        return \realpath($path);
+    }
+
     /**
      * Removes every registered override.
      */
     public static function reset(): void
     {
         self::$arguments = [];
+        self::$calls = [];
         self::$overrides = [];
     }
 

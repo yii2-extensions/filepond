@@ -1,8 +1,9 @@
 # AI assistance
 
 The editable source is [`skills/yii2-filepond-uploads/SKILL.md`](../skills/yii2-filepond-uploads/SKILL.md) in this
-package. It helps an agent combine the upload widget, option precedence, image editing, and validated server storage.
-The documentation site consumes the package guides and skill; its published files are generated outputs.
+package. It helps an agent combine the FilePond 5 upload widget, its extension options, crop editing, and validated
+server storage of multipart or encoded uploads. The documentation site consumes the package guides and skill; its
+published files are generated outputs.
 
 ## Install in an application
 
@@ -72,7 +73,7 @@ two aliases; the installer needs only its `.agents/skills/` installation.
    reading `SKILL.md` manually is separate evidence.
 4. **Selective consultation:** use the relevant local guide, or the skill's direct published Markdown links, rather than
    loading the entire documentation index.
-5. **Functional result:** test the generated form, effective plugins, invalid-input rejection, and validated storage.
+5. **Functional result:** test the generated form, effective extensions, invalid-input rejection, and validated storage.
 
 `--list` verifies the installer's discovery only; it does not run Claude, Codex, or OpenCode. Application instructions
 and permissions still apply when a skill is activated.
@@ -87,24 +88,25 @@ and count that as native activation. These are tasks to execute and verify, not 
 
 ```text
 $yii2-filepond-uploads
-Show an encoded FilePond model field that validates decoded bytes before saving to a server-controlled destination.
-Include an invalid payload that must write nothing, and distinguish encoded input from UploadedFile.
+Show a FilePond avatar field that posts a multipart upload with a square crop, validates it, crops it on the server and
+saves it to a server-controlled destination. Include an invalid upload that must write nothing, and show how encoded
+mode would differ.
 Inspect the installed revision first. Do not install dependencies or change files without authorization.
 ```
 
 ### Natural selection
 
 ```text
-An existing FilePond item submits its stored identifier instead of base64 JSON. How can optional replacement preserve
+A seeded FilePond entry posts its stored identifier instead of a new upload. How can optional replacement preserve
 the authorized existing file while rejecting an arbitrary identifier?
 ```
 
 ### Verify the outcome
 
-Verify decoded MIME/size validation, authorized existing identifiers and actual storage effects. Preview success alone
-does not prove valid saved bytes. Record native loading evidence separately from configuration review, executable checks
-and browser/runtime results. For a negative selection control, ask an unrelated question in a fresh session and confirm
-this package skill is not loaded. Keep evaluation traces private; report unavailable checks rather than treating
-discovery as execution.
+Verify server MIME/size validation, the applied crop, authorized existing identifiers and actual storage effects.
+Preview success alone does not prove valid saved bytes. Record native loading evidence separately from configuration
+review, executable checks and browser/runtime results. For a negative selection control, ask an unrelated question in a
+fresh session and confirm this package skill is not loaded. Keep evaluation traces private; report unavailable checks
+rather than treating discovery as execution.
 
 [Back to documentation](../README.md#documentation)
