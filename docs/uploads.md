@@ -270,6 +270,11 @@ extension of the client name. The form needs no `multipart/form-data` encoding a
 `avatarCrop` are unnecessary. Base64 adds roughly one third to the file size; see
 [request limits](#request-limits-and-delivery).
 
+The payloads and kept values are posted through hidden inputs next to the widget, so ActiveForm AJAX validation
+(`'enableAjaxValidation' => true`) receives them as well: answer the AJAX request with `ActiveForm::validate($model)`
+after `Model::load()`, and the same rules run on the payloads. Multipart uploads cannot take part in AJAX validation,
+because the request it sends carries no files. See [submission modes](configuration.md#submission-modes).
+
 ## Update forms and kept files
 
 To show the stored file on an update form, seed it with `entries`. Its `value` is posted in place of a file while the

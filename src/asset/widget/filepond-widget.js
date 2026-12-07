@@ -5,8 +5,8 @@
  * adds only `window.yii2FilePond`. The server renders `<file-pond><input type="file" id="..."></file-pond>` and calls
  * `yii2FilePond.create(id, config)`. The runtime defines the `<file-pond>` element once and configures each element on
  * its own: extensions from an explicit registry, the entry template, the locale, seeded entries and their restoration on
- * form reset, encoded submission, the crop companion field and the `files` list read by Yii's client-side file
- * validation.
+ * form reset, encoded submission through hidden inputs, the crop companion field and the `files` list read by Yii's
+ * client-side file validation.
  */
 import { createExtension, defineFilePond } from 'filepond';
 import { DataURLStore } from 'filepond/extensions/data-url-store.js';
@@ -91,6 +91,101 @@ export function toEncodedValue(entry) {
     data: value.slice(value.indexOf(',') + 1),
     metadata: crop ? { crop } : {},
   };
+}
+
+/**
+ * Converts a value of the encoded value list to the string the form posts, as FilePond 5.0.6 does for the form value of
+ * its element: objects as JSON, every other value as text.
+ *
+ * @param {*} value Value returned by {@link toEncodedValue}.
+ * @returns {string} Posted string.
+ */
+export function toFormValue(value) {
+  return typeof value === 'object' && !Array.isArray(value) ? JSON.stringify(value) : `${value}`;
+}
+
+/**
+ * Posts the values of an encoded element through hidden inputs placed right after it.
+ *
+ * FilePond 5.0.6 posts the value list as the form value of the form-associated `<file-pond>` element. Native submission
+ * and `FormData` read it, but serializers that collect only `input`, `select` and `textarea` elements, such as the
+ * jQuery `serialize()` that Yii's ActiveForm AJAX validation sends, leave it out. The element's `ValueCallbackStore`
+ * keeps building the value list and the `required` state; only its `onChange` is replaced, so the element sets no form
+ * value and each value posts once, from its hidden input, in list order. Like FilePond's own handler, the new one also
+ * checks the validity and dispatches `change`. The inputs take the `name`, the `form` attribute and the `disabled`
+ * state of the element, leave the page with it and come back after it when it is connected again, where FilePond
+ * restores its own handler, so the replacement is set again. The list is copied, because the store empties the array
+ * it passed when it is destroyed on disconnection. Aborting the returned controller removes the inputs.
+ *
+ * @param {HTMLElement} element FilePond element.
+ * @returns {AbortController} Controller that removes the inputs and the listeners.
+ */
+export function mirrorValues(element) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const inputs = [];
+  let values = [];
+
+  function sync() {
+    while (inputs.length > values.length) {
+      inputs.pop().remove();
+    }
+
+    while (inputs.length < values.length) {
+      const input = document.createElement('input');
+
+      input.type = 'hidden';
+      inputs.push(input);
+    }
+
+    const form = element.getAttribute('form');
+
+    inputs.forEach((input, index) => {
+      input.name = element.getAttribute('name') ?? 'filepond';
+      input.value = toFormValue(values[index]);
+      input.disabled = element.hasAttribute('disabled');
+
+      if (form === null) {
+        input.removeAttribute('form');
+      } else {
+        input.setAttribute('form', form);
+      }
+    });
+
+    element.after(...inputs);
+  }
+
+  function onChange(list) {
+    values = [...list];
+    sync();
+    element.checkValidity();
+    element.dispatchEvent(new CustomEvent('change'));
+  }
+
+  function store() {
+    element.ValueCallbackStore = { entryToValue: toEncodedValue, onChange };
+  }
+
+  const observer = new MutationObserver(sync);
+  const options = { signal };
+
+  observer.observe(element, { attributeFilter: ['disabled', 'form', 'name'] });
+  element.addEventListener(
+    'connected',
+    () => {
+      store();
+      sync();
+    },
+    options,
+  );
+  element.addEventListener('disconnected', () => inputs.forEach((input) => input.remove()), options);
+  signal.addEventListener('abort', () => {
+    observer.disconnect();
+    inputs.forEach((input) => input.remove());
+  });
+  store();
+
+  return controller;
 }
 
 /**
@@ -336,12 +431,13 @@ export function restoreOnReset(element, entries) {
 
 function configure(element, config, extensions) {
   const encoded = config.encoded === true;
+  const controllers = [];
 
   element.extensions = extensions;
   element.EntryListView = { template: createTemplate(encoded) };
 
   if (encoded) {
-    element.ValueCallbackStore = { entryToValue: toEncodedValue };
+    controllers.push(mirrorValues(element));
   }
 
   if (config.workersUrl) {
@@ -355,8 +451,9 @@ function configure(element, config, extensions) {
   const entries = config.entries ?? [];
 
   element.entries = entries.map(toEntry);
+  controllers.push(restoreOnReset(element, entries));
 
-  return restoreOnReset(element, entries);
+  return controllers;
 }
 
 /**
@@ -370,9 +467,9 @@ export function get(id) {
 }
 
 /**
- * Destroys the instance created for the given input id: the form reset listener is removed, the `<file-pond>` element
- * is replaced by a clone of the original input, which FilePond had removed, and FilePond tears down the element's
- * extensions. The attributes of the element, such as `class`, `form`, `style`, `data-*` and `aria-*`, are kept for the
+ * Destroys the instance created for the given input id: the form reset listener and, in encoded mode, the hidden value
+ * inputs are removed, the `<file-pond>` element is replaced by a clone of the original input, which FilePond had
+ * removed, and FilePond tears down the element's extensions. The attributes of the element, such as `class`, `form`, `style`, `data-*` and `aria-*`, are kept for the
  * element that `create()` builds around the input again; attributes that FilePond manages or copies from the input are
  * not.
  *
@@ -387,7 +484,7 @@ export function destroy(id) {
   }
 
   instances.delete(id);
-  instance.reset.abort();
+  instance.controllers.forEach((controller) => controller.abort());
   restoredAttributes.set(instance.input, hostAttributes(instance.element, instance.input));
   instance.element.replaceWith(instance.input);
 
@@ -415,7 +512,7 @@ export function create(id, config = {}) {
   const { element, input } = mount(id);
 
   define();
-  instances.set(id, { element, input, reset: configure(element, config, extensions) });
+  instances.set(id, { element, input, controllers: configure(element, config, extensions) });
 
   return element;
 }

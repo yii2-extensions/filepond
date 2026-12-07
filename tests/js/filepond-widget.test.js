@@ -18,9 +18,10 @@ import { locale as enGB } from 'filepond/locales/en-gb.js';
  * what the runtime relies on: on connection it moves the attributes of the slotted file input to the host and removes
  * the input, and like FilePond 5.0.5 it declares a `locale` setter without a getter. `connectedAttributes` records the
  * attributes the host had when it connected, before the input attributes were moved. Like FilePond it returns its form
- * owner from `form`, honoring the `form` attribute. Every other property the runtime sets is recorded as a plain
- * property. Custom elements cannot be undefined, so each test starts with the fake element
- * inactive until the runtime calls `defineFilePond`, which then upgrades the elements on the page.
+ * owner from `form`, honoring the `form` attribute, and counts its `checkValidity()` calls in `validityChecks`. Every
+ * other property the runtime sets is recorded as a plain property. Custom elements cannot be undefined, so each test
+ * starts with the fake element inactive until the runtime calls `defineFilePond`, which then upgrades the elements on
+ * the page.
  */
 const pond = vi.hoisted(() => ({ defined: false }));
 
@@ -29,6 +30,12 @@ vi.mock('cropperjs', () => ({ default: class {} }));
 vi.mock('filepond', async (importOriginal) => {
   class FakePond extends HTMLElement {
     localeCalls = [];
+
+    validityChecks = 0;
+
+    checkValidity() {
+      this.validityChecks += 1;
+    }
 
     connectedCallback() {
       if (!pond.defined) {
@@ -255,8 +262,9 @@ describe('filepond-widget', () => {
       expect(store, 'The data URL store is added.').toBe(DataURLStore);
       expect(Object.keys(options), 'Only the store decision is set.').toEqual(['shouldStore']);
       expect(options.shouldStore(), 'Every entry is stored.').toBe(true);
-      expect(element.ValueCallbackStore, 'Values use the encoded shape.').toEqual({
+      expect(element.ValueCallbackStore, 'Values use the encoded shape and post through hidden inputs.').toEqual({
         entryToValue: runtime.toEncodedValue,
+        onChange: expect.any(Function),
       });
       expect(runtime.STORE_NODES, 'Both store nodes are listed.').toEqual(['entry-store-state', 'file-store-spring']);
 
@@ -794,6 +802,206 @@ describe('filepond-widget', () => {
       const { runtime } = await load();
 
       expect(runtime.toEncodedValue({ name: 'a.png', type: 'image/png', state: { value } })).toBe(value);
+    });
+  });
+
+  describe('encoded values', () => {
+    const payload = { name: 'a.png', type: 'image/png', data: 'YQ==', metadata: {} };
+
+    function mirrors(name = 'User[gallery][]') {
+      return [...document.querySelectorAll(`input[type="hidden"][name="${name}"]`)];
+    }
+
+    function mutations() {
+      return new Promise((resolve) => setTimeout(resolve));
+    }
+
+    test.each([
+      ['an object as JSON', payload, JSON.stringify(payload)],
+      ['a string unchanged', 'uploads/kept.png', 'uploads/kept.png'],
+      ['a number as text', 42, '42'],
+      ['an array as text', ['a', 'b'], 'a,b'],
+    ])('posts %s', async (_label, value, expected) => {
+      const { runtime } = await load();
+
+      expect(runtime.toFormValue(value)).toBe(expected);
+    });
+
+    test('posts each value once through hidden inputs after the element, in list order', async () => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { encoded: true });
+      const changes = [];
+
+      element.addEventListener('change', (event) => changes.push(event));
+      element.ValueCallbackStore.onChange([payload, 'uploads/kept.png']);
+
+      const inputs = mirrors();
+
+      expect(inputs.map((input) => [input.type, input.value]), 'One hidden input per value.').toEqual([
+        ['hidden', JSON.stringify(payload)],
+        ['hidden', 'uploads/kept.png'],
+      ]);
+      expect(element.nextElementSibling, 'The inputs follow the element.').toBe(inputs[0]);
+      expect(inputs[1].nextElementSibling, 'They come before the next field.').toBe(
+        document.getElementById('avatar-crop'),
+      );
+      expect(inputs.every((input) => !input.disabled && !input.hasAttribute('form'))).toBe(true);
+      expect(element.validityChecks, 'The validity is checked.').toBe(1);
+      expect(changes.map(({ type, bubbles }) => [type, bubbles]), 'A `change` event is dispatched.').toEqual([
+        ['change', false],
+      ]);
+    });
+
+    test('reuses the inputs and removes the ones left over', async () => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { encoded: true });
+
+      element.ValueCallbackStore.onChange(['a', 'b', 'c']);
+
+      const [first] = mirrors();
+
+      element.ValueCallbackStore.onChange(['d']);
+
+      expect(mirrors(), 'The first input is kept.').toEqual([first]);
+      expect(first.value).toBe('d');
+
+      element.ValueCallbackStore.onChange([]);
+
+      expect(mirrors(), 'An empty list posts nothing.').toEqual([]);
+      expect(document.querySelectorAll('input[type="hidden"]')).toHaveLength(1);
+    });
+
+    test('posts under `filepond` when the element has no name', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<form><file-pond><input type="file" id="loose"></file-pond></form>';
+
+      runtime.create('loose', { encoded: true }).ValueCallbackStore.onChange(['a']);
+
+      expect(mirrors('filepond').map((input) => input.value)).toEqual(['a']);
+    });
+
+    test('follows the name, the `form` attribute and the disabled state of the element', async () => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { encoded: true });
+
+      element.setAttribute('form', 'owner');
+      element.setAttribute('disabled', '');
+      await mutations();
+
+      expect(mirrors(), 'No value, no input.').toEqual([]);
+
+      element.ValueCallbackStore.onChange(['a']);
+
+      const [input] = mirrors();
+
+      expect([input.getAttribute('form'), input.disabled]).toEqual(['owner', true]);
+
+      await mutations();
+      element.setAttribute('name', 'User[photos][]');
+      await mutations();
+
+      expect(input.name, 'A new name applies.').toBe('User[photos][]');
+
+      element.removeAttribute('form');
+      await mutations();
+
+      expect(input.hasAttribute('form'), 'A removed `form` attribute is removed.').toBe(false);
+
+      element.removeAttribute('disabled');
+      await mutations();
+
+      expect(input.disabled, 'An enabled element posts its values.').toBe(false);
+    });
+
+    test('removes the inputs with the element and places them after it when it is connected again', async () => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { encoded: true });
+      const store = element.ValueCallbackStore;
+      const target = document.createElement('div');
+
+      const list = ['a', 'b'];
+
+      store.onChange(list);
+
+      const inputs = mirrors();
+
+      element.dispatchEvent(new CustomEvent('disconnected'));
+      list.length = 0;
+
+      expect(mirrors(), 'The inputs leave the page.').toEqual([]);
+
+      document.body.append(target);
+      target.append(element);
+      element.ValueCallbackStore = { onChange: () => {} };
+      element.dispatchEvent(new CustomEvent('connected'));
+
+      expect(element.ValueCallbackStore, 'The value handler is set again.').toEqual(store);
+      expect(mirrors(), 'The same inputs are placed again.').toEqual(inputs);
+      expect([...target.children]).toEqual([element, ...inputs]);
+      expect(inputs.map((input) => input.value), 'The values outlive the array FilePond empties.').toEqual(['a', 'b']);
+    });
+
+    test('keeps the inputs next to an element outside the page', async () => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { encoded: true });
+      const parent = document.createElement('div');
+
+      parent.append(element);
+      element.ValueCallbackStore.onChange(['a']);
+
+      expect([...parent.children].map((child) => child.localName), 'The input stays with the element.').toEqual([
+        'file-pond',
+        'input',
+      ]);
+
+      element.remove();
+
+      expect(() => element.ValueCallbackStore.onChange(['b']), 'An element without a parent is accepted.').not.toThrow();
+    });
+
+    test('removes the inputs and the listeners on destroy', async () => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { encoded: true });
+
+      element.ValueCallbackStore.onChange(['a']);
+
+      const [input] = mirrors();
+
+      runtime.destroy('gallery');
+
+      expect(input.isConnected, 'The inputs are removed.').toBe(false);
+
+      const replaced = { onChange: () => {} };
+
+      element.ValueCallbackStore = replaced;
+      element.dispatchEvent(new CustomEvent('connected'));
+      element.setAttribute('name', 'User[other][]');
+      await mutations();
+
+      expect(element.ValueCallbackStore, 'A connection no longer sets the handler.').toBe(replaced);
+      expect(input.isConnected, 'No input comes back.').toBe(false);
+      expect(input.name, 'The attributes are no longer observed.').toBe('User[gallery][]');
+    });
+
+    test('removes the inputs of a replaced instance', async () => {
+      const { runtime } = await load();
+
+      runtime.create('gallery', { encoded: true }).ValueCallbackStore.onChange(['a']);
+      runtime.create('gallery', { encoded: true });
+
+      expect(mirrors()).toEqual([]);
+    });
+
+    test('renders no input in multipart mode', async () => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery');
+
+      element.setAttribute('name', 'User[other][]');
+      await mutations();
+
+      expect(element.ValueCallbackStore).toBeUndefined();
+      expect(document.querySelectorAll('input[type="hidden"]')).toHaveLength(1);
     });
   });
 

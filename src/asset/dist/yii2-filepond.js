@@ -17550,6 +17550,64 @@
       metadata: crop ? { crop } : {}
     };
   }
+  function toFormValue(value) {
+    return typeof value === "object" && !Array.isArray(value) ? JSON.stringify(value) : `${value}`;
+  }
+  function mirrorValues(element) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const inputs = [];
+    let values = [];
+    function sync() {
+      while (inputs.length > values.length) {
+        inputs.pop().remove();
+      }
+      while (inputs.length < values.length) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        inputs.push(input);
+      }
+      const form = element.getAttribute("form");
+      inputs.forEach((input, index) => {
+        input.name = element.getAttribute("name") ?? "filepond";
+        input.value = toFormValue(values[index]);
+        input.disabled = element.hasAttribute("disabled");
+        if (form === null) {
+          input.removeAttribute("form");
+        } else {
+          input.setAttribute("form", form);
+        }
+      });
+      element.after(...inputs);
+    }
+    function onChange(list) {
+      values = [...list];
+      sync();
+      element.checkValidity();
+      element.dispatchEvent(new CustomEvent("change"));
+    }
+    function store() {
+      element.ValueCallbackStore = { entryToValue: toEncodedValue, onChange };
+    }
+    const observer = new MutationObserver(sync);
+    const options = { signal };
+    observer.observe(element, { attributeFilter: ["disabled", "form", "name"] });
+    element.addEventListener(
+      "connected",
+      () => {
+        store();
+        sync();
+      },
+      options
+    );
+    element.addEventListener("disconnected", () => inputs.forEach((input) => input.remove()), options);
+    signal.addEventListener("abort", () => {
+      observer.disconnect();
+      inputs.forEach((input) => input.remove());
+    });
+    store();
+    return controller;
+  }
   var STORE_NODES = Object.freeze(["entry-store-state", "file-store-spring"]);
   function createTemplate2(encoded) {
     const template = ge2(Tt2(), { enableReset: false });
@@ -17680,10 +17738,11 @@
   }
   function configure(element, config, extensions) {
     const encoded = config.encoded === true;
+    const controllers = [];
     element.extensions = extensions;
     element.EntryListView = { template: createTemplate2(encoded) };
     if (encoded) {
-      element.ValueCallbackStore = { entryToValue: toEncodedValue };
+      controllers.push(mirrorValues(element));
     }
     if (config.workersUrl) {
       element.workersURL = config.workersUrl.replace(/\/+$/, "");
@@ -17693,7 +17752,8 @@
     setLocale(element, config.locale ?? f15);
     const entries = config.entries ?? [];
     element.entries = entries.map(toEntry);
-    return restoreOnReset(element, entries);
+    controllers.push(restoreOnReset(element, entries));
+    return controllers;
   }
   function get(id) {
     return instances.get(id)?.element ?? null;
@@ -17704,7 +17764,7 @@
       return false;
     }
     instances.delete(id);
-    instance.reset.abort();
+    instance.controllers.forEach((controller) => controller.abort());
     restoredAttributes.set(instance.input, hostAttributes(instance.element, instance.input));
     instance.element.replaceWith(instance.input);
     return true;
@@ -17714,7 +17774,7 @@
     destroy(id);
     const { element, input } = mount(id);
     define();
-    instances.set(id, { element, input, reset: configure(element, config, extensions) });
+    instances.set(id, { element, input, controllers: configure(element, config, extensions) });
     return element;
   }
   window.yii2FilePond = { create, destroy, get };

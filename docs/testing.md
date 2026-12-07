@@ -187,8 +187,11 @@ npm run build
 ## Browser smoke test (Playwright)
 
 `tests/browser` drives the built minified bundle in headless Chromium: it serves a fixture page with `php -S`, adds
-files, edits a crop, and submits the form in multipart and encoded mode. Run it locally after `npm run build`; CI does
-not run it.
+files, edits a crop, and submits the form in multipart and encoded mode. It also renders a Yii `ActiveForm` with an
+encoded widget and AJAX validation, using jQuery from the `jquery` development dependency and Yii's `yii.activeForm.js`
+from the installed Yii; set `YII_ASSETS` to another directory with `yii.js`, `yii.activeForm.js` and
+`yii.validation.js`, such as a Yii 2.0 `vendor/yiisoft/yii2/assets`, to test those files. Run it locally after
+`npm run build`; CI does not run it.
 
 ```bash
 npm run test:browser

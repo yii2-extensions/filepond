@@ -86,6 +86,13 @@ With `encoded`, each new file is posted as a JSON string under the input name in
 them with `EncodedFileValidator`. The form needs no multipart encoding in this mode, but the request grows by about one
 third of the file size.
 
+In encoded mode the widget keeps one `<input type="hidden">` per posted value, payloads and kept values alike, right
+after the `<file-pond>` element, in list order. Each input carries the input name, the element's `form` attribute and
+its `disabled` state, and `destroy()` removes them. The element itself posts nothing, so every value is posted once, and
+serializers that read only `input`, `select` and `textarea` fields see the values too: ActiveForm AJAX validation
+(`enableAjaxValidation`) sends them with the rest of the form. In multipart mode the files are posted by the element and
+AJAX validation cannot send them.
+
 Both modes produce `EncodedFile` objects on the server, so `ImageCropper` and `FileSaver` handle either mode; see the
 [upload guide](uploads.md).
 

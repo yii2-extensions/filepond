@@ -4,14 +4,21 @@
  * Serves `tests/browser/fixture.html` (the markup the widget renders) with `php -S`, whose router serves the bundled
  * PHP locales as JSON under `/locale/<code>` and echoes submitted forms as JSON, together with the result of
  * `EncodedFile::fromUploadedFiles()` for every multipart field posted with its crop field. The tests add files, edit
- * crops, reset forms and submit in multipart and encoded mode. Run with `npm run test:browser` after `npm run build`. The Chromium
- * binary is `CHROMIUM_PATH`, the Playwright browser when installed, or `/usr/bin/chromium`.
+ * crops, reset forms and submit in multipart and encoded mode. Run with `npm run test:browser` after `npm run build`.
+ * The Chromium binary is `CHROMIUM_PATH`, the Playwright browser when installed, or `/usr/bin/chromium`.
+ *
+ * The router also renders `/active-form`: a Yii `ActiveForm` with an encoded, required `multiple` widget, published by
+ * the asset manager into the temporary workspace, with jQuery from the `jquery` dev dependency and `yii.js`,
+ * `yii.activeForm.js` and `yii.validation.js` from the installed Yii, or from the directory in `YII_ASSETS`. It registers
+ * the `yiiActiveForm()` call Yii 2.0.55 emits for the field with AJAX validation, because Yii 22 moved that call to
+ * `yiisoft/yii2-jquery`. A POST with `ajax` returns `ActiveForm::validate()`; any other POST echoes the parsed and the
+ * raw body.
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -26,6 +33,133 @@ $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 if (preg_match('#^/locale/([a-z]{2}-[a-z]{2})$#', $path, $matches) === 1) {
     header('Content-Type: application/json');
     echo json_encode(require $_SERVER['DOCUMENT_ROOT'] . "/src/i18n/locale/{$matches[1]}.php");
+
+    return true;
+}
+
+if (str_starts_with($path, '/assets/')) {
+    $file = realpath(__DIR__ . $path);
+
+    if ($file === false || !str_starts_with($file, __DIR__ . '/assets/') || !is_file($file)) {
+        http_response_code(404);
+
+        return true;
+    }
+
+    $types = ['css' => 'text/css', 'js' => 'text/javascript', 'map' => 'application/json'];
+
+    header('Content-Type: ' . ($types[pathinfo($file, PATHINFO_EXTENSION)] ?? 'application/octet-stream'));
+    readfile($file);
+
+    return true;
+}
+
+if ($path === '/active-form') {
+    require $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
+    require $_SERVER['DOCUMENT_ROOT'] . '/vendor/yiisoft/yii2/Yii.php';
+
+    $bundles = ['yii\\web\\JqueryAsset' => ['sourcePath' => $_SERVER['DOCUMENT_ROOT'] . '/node_modules/jquery/dist']];
+    $yiiAssets = getenv('YII_ASSETS');
+
+    if (is_string($yiiAssets) && $yiiAssets !== '') {
+        foreach (['yii\\web\\YiiAsset', 'yii\\widgets\\ActiveFormAsset', 'yii\\validators\\ValidationAsset'] as $bundle) {
+            $bundles[$bundle] = ['sourcePath' => $yiiAssets];
+        }
+    }
+
+    $app = new yii\\web\\Application([
+        'id' => 'browser-test',
+        'basePath' => __DIR__,
+        'vendorPath' => $_SERVER['DOCUMENT_ROOT'] . '/vendor',
+        'bootstrap' => [yii2\\extensions\\filepond\\Bootstrap::class],
+        'components' => [
+            'assetManager' => ['basePath' => __DIR__ . '/assets', 'baseUrl' => '/assets', 'bundles' => $bundles],
+            'request' => [
+                'cookieValidationKey' => 'browser-test',
+                'enableCsrfValidation' => false,
+                'scriptFile' => __FILE__,
+                'scriptUrl' => '/active-form',
+            ],
+        ],
+    ]);
+
+    $model = new class () extends yii\\base\\Model {
+        public $files;
+
+        public function formName(): string
+        {
+            return 'Upload';
+        }
+
+        public function rules(): array
+        {
+            return [
+                [['files'], 'required'],
+                [
+                    ['files'],
+                    yii2\\extensions\\filepond\\validator\\EncodedFileValidator::class,
+                    'allowValues' => true,
+                    'maxFiles' => 3,
+                    'mimeTypes' => ['image/png'],
+                ],
+            ];
+        }
+    };
+
+    if ($app->request->isPost) {
+        $model->load($app->request->post());
+        header('Content-Type: application/json');
+        echo json_encode(
+            isset($_POST['ajax'])
+                ? yii\\widgets\\ActiveForm::validate($model)
+                : ['post' => $_POST, 'body' => file_get_contents('php://input'), 'valid' => $model->validate()],
+        );
+
+        return true;
+    }
+
+    $entries = isset($_GET['seeded'])
+        ? [['name' => 'kept.png', 'size' => 68, 'type' => 'image/png', 'value' => 'uploads/kept.png']]
+        : [];
+    $view = $app->getView();
+
+    $view->beginPage();
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ActiveForm</title>';
+    echo '<link rel="icon" href="data:,">';
+    $view->head();
+    echo '</head><body>';
+    $view->beginBody();
+    $form = yii\\widgets\\ActiveForm::begin(['id' => 'upload-form', 'action' => '/active-form', 'enableClientScript' => false]);
+    $field = $form->field($model, 'files');
+    echo $field->widget(
+        yii2\\extensions\\filepond\\FilePond::class,
+        ['encoded' => true, 'entries' => $entries, 'multiple' => true, 'noAttribution' => true],
+    );
+    echo yii\\helpers\\Html::submitButton('Save', ['id' => 'save']);
+    yii\\widgets\\ActiveForm::end();
+    yii\\widgets\\ActiveFormAsset::register($view);
+    yii\\validators\\ValidationAsset::register($view);
+    // The call and options Yii 2.0.55 ActiveForm registers for this field; Yii 22 moved it to yiisoft/yii2-jquery.
+    $view->registerJs(
+        'jQuery("#upload-form").yiiActiveForm(' . yii\\helpers\\Json::htmlEncode([
+            [
+                'id' => 'upload-files',
+                'name' => 'files',
+                'container' => '.field-upload-files',
+                'input' => '#upload-files',
+                'error' => '.' . $field->errorOptions['class'],
+                'enableAjaxValidation' => true,
+                'validate' => new yii\\web\\JsExpression(
+                    'function (attribute, value, messages, deferred, $form) {'
+                    . ' yii.validation.required(value, messages, {"message": "Files cannot be blank."}); }',
+                ),
+            ],
+        ]) . ', ' . yii\\helpers\\Json::htmlEncode(['validationUrl' => '/active-form']) . ');',
+        yii\\web\\View::POS_END,
+    );
+    $view->endBody();
+    echo '</body></html>';
+    $view->endPage();
 
     return true;
 }
@@ -92,6 +226,7 @@ async function startServer() {
 
   workspace = await mkdtemp(join(tmpdir(), 'yii2-filepond-smoke-'));
   await writeFile(join(workspace, 'router.php'), ROUTER);
+  await mkdir(join(workspace, 'assets'));
   server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', ROOT, join(workspace, 'router.php')], { stdio: 'ignore' });
   baseUrl = `http://127.0.0.1:${port}`;
 
@@ -209,6 +344,39 @@ async function recreate(id, config) {
       replaced: element !== previous && !previous.isConnected,
     };
   }, [id, config]);
+}
+
+/**
+ * Opens the ActiveForm page and waits until FilePond and the ActiveForm script are set up.
+ */
+async function openActiveForm(query = '') {
+  await page.goto(`${baseUrl}/active-form${query}`);
+  await page.waitForFunction(
+    () => window.yii2FilePond.get('upload-files') !== null && window.jQuery('#upload-form').data('yiiActiveForm'),
+  );
+}
+
+function isActiveFormPost(request, ajax) {
+  return request.url().endsWith('/active-form')
+    && request.method() === 'POST'
+    && new URLSearchParams(request.postData() ?? '').has('ajax') === ajax;
+}
+
+/**
+ * Clicks the submit button of the ActiveForm page and returns the encoded values of the AJAX validation request, as
+ * serialized by jQuery, and the validation messages the server returned.
+ */
+async function validateActiveForm() {
+  const [request] = await Promise.all([
+    page.waitForRequest((candidate) => isActiveFormPost(candidate, true)),
+    page.click('#save'),
+  ]);
+  const response = await request.response();
+
+  return {
+    messages: await response.json(),
+    values: new URLSearchParams(request.postData()).getAll('Upload[files][]'),
+  };
 }
 
 async function submit(formId) {
@@ -734,6 +902,7 @@ describe('yii2-filepond bundle', () => {
     const posted = echo.post.Upload.files;
     const values = posted.filter((value) => value.startsWith('{')).map((value) => JSON.parse(value));
 
+    assert.equal(posted.length, 3, 'Each value posts once.');
     assert.deepEqual(posted.filter((value) => !value.startsWith('{')), ['uploads/existing.png']);
     assert.deepEqual(values.map(({ name, type }) => [name, type]), [
       ['banner.png', 'image/png'],
@@ -746,6 +915,105 @@ describe('yii2-filepond bundle', () => {
     assert.deepEqual(values[1].metadata, {});
     assert.equal(echo.files.Upload, undefined);
     assert.ok(workers.some((url) => url.endsWith('/readFileWorker.js')));
+    assert.deepEqual(errors, []);
+  });
+
+  test('keeps posting each encoded value once after the element is moved', async () => {
+    await waitForEntries('upload-files', 1);
+    await waitForPostedFiles('encoded', 'Upload[files][]', 1);
+
+    const moved = await page.evaluate(() => {
+      const element = document.getElementById('upload-files');
+      const wrapper = document.createElement('div');
+
+      document.getElementById('encoded').append(wrapper);
+      wrapper.append(element);
+
+      return [...wrapper.children].map((child) => [child.localName, child.getAttribute('type'), child.getAttribute('value')]);
+    });
+
+    assert.deepEqual(moved, [
+      ['file-pond', null, null],
+      ['input', 'hidden', 'uploads/existing.png'],
+    ], 'The hidden input follows the element.');
+
+    await addFiles('upload-files', [{ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('hello\n') }]);
+    await waitForEntries('upload-files', 2);
+    await waitForValid('upload-files');
+    await waitForPostedFiles('encoded', 'Upload[files][]', 2);
+    await page.waitForTimeout(100);
+
+    const echo = await submit('encoded');
+    const posted = echo.post.Upload.files;
+
+    assert.equal(posted.length, 2, 'The moved element posts no value of its own.');
+    assert.ok(posted.includes('uploads/existing.png'));
+    assert.equal(JSON.parse(posted.find((value) => value.startsWith('{'))).name, 'note.txt');
+    assert.deepEqual(errors, []);
+  });
+
+  test('passes ActiveForm AJAX validation with an encoded file and posts it once', async () => {
+    await openActiveForm();
+
+    const image = await createImage('photo.png', 40, 30);
+
+    await addFiles('upload-files', [image]);
+    await waitForValid('upload-files');
+    await waitForPostedFiles('upload-form', 'Upload[files][]', 1);
+
+    const submitted = page.waitForResponse((response) => isActiveFormPost(response.request(), false));
+    const { messages, values } = await validateActiveForm();
+    const payload = JSON.parse(values[0]);
+
+    assert.deepEqual(messages, [], 'The server validates the encoded file.');
+    assert.equal(values.length, 1, 'The AJAX validation request carries the encoded value.');
+    assert.deepEqual([payload.name, payload.type], ['photo.png', 'image/png']);
+    assert.equal(Buffer.from(payload.data, 'base64').length, image.buffer.length);
+
+    const echo = await (await submitted).json();
+
+    assert.equal(echo.valid, true);
+    assert.deepEqual(echo.post.Upload.files, values);
+    assert.deepEqual(new URLSearchParams(echo.body).getAll('Upload[files][]'), values, 'The form posts the value once.');
+    assert.deepEqual(errors, []);
+  });
+
+  test('fails ActiveForm AJAX validation without a file', async () => {
+    await openActiveForm();
+
+    const submissions = [];
+
+    page.on('request', (request) => isActiveFormPost(request, false) && submissions.push(request.url()));
+
+    const { messages, values } = await validateActiveForm();
+
+    assert.deepEqual(values, []);
+    assert.deepEqual(messages, { 'upload-files': ['Files cannot be blank.'] });
+
+    await page.waitForFunction(
+      () => document.querySelector('.field-upload-files').textContent.includes('Files cannot be blank.'),
+    );
+    await page.waitForTimeout(300);
+
+    assert.deepEqual(submissions, [], 'The form is not submitted.');
+    assert.deepEqual(errors, []);
+  });
+
+  test('serializes the kept value of a seeded entry for ActiveForm AJAX validation', async () => {
+    await openActiveForm('?seeded=1');
+    await waitForEntries('upload-files', 1);
+    await waitForPostedFiles('upload-form', 'Upload[files][]', 1);
+
+    const submitted = page.waitForResponse((response) => isActiveFormPost(response.request(), false));
+    const { messages, values } = await validateActiveForm();
+
+    assert.deepEqual(values, ['uploads/kept.png']);
+    assert.deepEqual(messages, []);
+
+    const echo = await (await submitted).json();
+
+    assert.deepEqual(echo.post.Upload.files, ['uploads/kept.png']);
+    assert.deepEqual(new URLSearchParams(echo.body).getAll('Upload[files][]'), ['uploads/kept.png']);
     assert.deepEqual(errors, []);
   });
 
