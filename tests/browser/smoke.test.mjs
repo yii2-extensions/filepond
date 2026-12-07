@@ -186,6 +186,31 @@ async function waitForPostedFiles(formId, field, count) {
   );
 }
 
+const COVER_CROPPER = {
+  aspectRatio: '1:1',
+  aspectRatios: ['free', '1:1'],
+  inputId: 'upload-cover-crop',
+  labels: {},
+  options: {},
+};
+
+/**
+ * Calls `create()` again for a mounted widget and returns the state of the element that replaces it.
+ */
+async function recreate(id, config) {
+  return page.evaluate(([target, options]) => {
+    const previous = document.getElementById(target);
+    const element = window.yii2FilePond.create(target, options);
+
+    return {
+      attributes: Object.fromEntries(['class', 'data-role', 'form'].map((name) => [name, element.getAttribute(name)])),
+      form: element.form?.id,
+      inputs: element.querySelectorAll('input').length,
+      replaced: element !== previous && !previous.isConnected,
+    };
+  }, [id, config]);
+}
+
 async function submit(formId) {
   const [response] = await Promise.all([
     page.waitForResponse((candidate) => candidate.url().endsWith('/echo')),
@@ -505,14 +530,30 @@ describe('yii2-filepond bundle', () => {
     assert.deepEqual(errors, []);
   });
 
-  for (const [label, reset] of [
+  for (const [label, reset, remount] of [
     ['form.reset()', () => page.evaluate(() => document.getElementById('update').reset())],
     ['a reset button', () => page.locator('#update-reset').click()],
+    ['form.reset() after create() again', () => page.evaluate(() => document.getElementById('update').reset()), true],
   ]) {
     test(`restores the seeded entry and clears the crop field on ${label}`, async () => {
       const names = () => page.evaluate(
         () => document.getElementById('upload-avatar').currentEntries.map((entry) => entry.name),
       );
+
+      if (remount) {
+        const state = await recreate('upload-avatar', {
+          cropper: { ...COVER_CROPPER, inputId: 'upload-avatar-crop' },
+          entries: [{ name: 'kept.png', size: 68, type: 'image/png', value: 'uploads/kept.png' }],
+          noAttribution: true,
+        });
+
+        assert.deepEqual(state, {
+          attributes: { class: 'filepond', 'data-role': null, form: null },
+          form: 'update',
+          inputs: 0,
+          replaced: true,
+        });
+      }
 
       await waitForEntries('upload-avatar', 1);
       await waitForValid('upload-avatar');
@@ -549,7 +590,66 @@ describe('yii2-filepond bundle', () => {
     });
   }
 
-  test('posts the crop field with a widget outside its form', async () => {
+  for (const remount of [false, true]) {
+    test(`posts the crop field with a widget outside its form${remount ? ' after create() again' : ''}`, async () => {
+      if (remount) {
+        const state = await recreate('upload-cover', { cropper: COVER_CROPPER, noAttribution: true });
+
+        assert.deepEqual(state, {
+          attributes: { class: 'filepond', 'data-role': 'cover', form: 'detached' },
+          form: 'detached',
+          inputs: 0,
+          replaced: true,
+        }, 'The new element keeps the host attributes.');
+      }
+
+      await postCover();
+    });
+  }
+
+  test('restores the seeded entry of a widget outside its form after create() again', async () => {
+    const entries = [{ name: 'kept.png', size: 68, type: 'image/png', value: 'uploads/kept.png' }];
+
+    const state = await recreate('upload-cover', { cropper: COVER_CROPPER, entries, noAttribution: true });
+
+    assert.deepEqual(state, {
+      attributes: { class: 'filepond', 'data-role': 'cover', form: 'detached' },
+      form: 'detached',
+      inputs: 0,
+      replaced: true,
+    });
+
+    await waitForEntries('upload-cover', 1);
+    await waitForValid('upload-cover');
+    await page.locator('file-pond#upload-cover').scrollIntoViewIfNeeded();
+    await page.locator('file-pond#upload-cover [part~="entry-button"]', { hasText: 'Remove' }).click();
+    await waitForEntries('upload-cover', 0);
+    await addFiles('upload-cover', [await createImage('cover.png', 300, 200)]);
+    await waitForEntries('upload-cover', 1);
+    await waitForValid('upload-cover');
+    await openEditor('upload-cover');
+    await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__button--primary').click();
+    await page.locator('dialog.yii2-filepond-cropper').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.getElementById('upload-cover-crop').value !== '');
+    await page.evaluate(() => document.getElementById('detached').reset());
+    await page.waitForFunction(() => document.getElementById('upload-cover').currentEntries[0]?.name === 'kept.png');
+    await waitForEntries('upload-cover', 1);
+    await page.waitForFunction(() => document.getElementById('upload-cover-crop').value === '');
+    await page.waitForFunction(
+      () => new FormData(document.getElementById('detached')).getAll('Upload[cover]').join() === 'uploads/kept.png',
+    );
+
+    const echo = await submit('detached');
+
+    assert.deepEqual(echo.post.Upload, { cover: 'uploads/kept.png', cover_crop: '' });
+    assert.equal(echo.files.Upload, undefined, 'No file is posted.');
+    assert.deepEqual(errors, []);
+  });
+
+  /**
+   * Adds and crops a file in the widget outside its form, submits the form and checks the posted file and crop.
+   */
+  async function postCover() {
     const image = await createImage('cover.png', 600, 400);
     const owners = await page.evaluate(() => ['upload-cover', 'upload-cover-crop'].map((id) => {
       const element = document.getElementById(id);
@@ -589,7 +689,7 @@ describe('yii2-filepond bundle', () => {
       },
     ]);
     assert.deepEqual(errors, []);
-  });
+  }
 
   test('submits encoded values with seeded entries and workers from the dist folder', async () => {
     const image = await createImage('banner.png', 900, 600);

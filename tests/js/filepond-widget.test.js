@@ -16,7 +16,8 @@ import { locale as enGB } from 'filepond/locales/en-gb.js';
  *
  * jsdom cannot construct the real `<file-pond>` element, so `defineFilePond` registers a fake element that reproduces
  * what the runtime relies on: on connection it moves the attributes of the slotted file input to the host and removes
- * the input, and like FilePond 5.0.5 it declares a `locale` setter without a getter. Like FilePond it returns its form
+ * the input, and like FilePond 5.0.5 it declares a `locale` setter without a getter. `connectedAttributes` records the
+ * attributes the host had when it connected, before the input attributes were moved. Like FilePond it returns its form
  * owner from `form`, honoring the `form` attribute. Every other property the runtime sets is recorded as a plain
  * property. Custom elements cannot be undefined, so each test starts with the fake element
  * inactive until the runtime calls `defineFilePond`, which then upgrades the elements on the page.
@@ -39,6 +40,8 @@ vi.mock('filepond', async (importOriginal) => {
       if (input === null) {
         return;
       }
+
+      this.connectedAttributes = this.getAttributeNames();
 
       for (const name of ['id', 'name', 'accept', 'required', 'disabled']) {
         if (input.hasAttribute(name)) {
@@ -453,6 +456,16 @@ describe('filepond-widget', () => {
       expect(document.getElementById('late').outerHTML).toBe('<input type="file" id="late" name="late">');
     });
 
+    test('restores a bare input that was wrapped', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<input type="file" id="bare" name="bare" class="native">';
+      runtime.create('bare');
+      runtime.destroy('bare');
+
+      expect(document.body.innerHTML).toBe('<input type="file" id="bare" name="bare" class="native">');
+    });
+
     test('tolerates an element already removed from the page', async () => {
       const { runtime } = await load();
 
@@ -467,6 +480,130 @@ describe('filepond-widget', () => {
 
       expect(runtime.destroy('avatar')).toBe(false);
       expect(runtime.get('avatar')).toBeNull();
+    });
+  });
+
+  describe('host attributes', () => {
+    const HOST = '<form id="owner"></form>'
+      + '<file-pond class="filepond cover" form="owner" data-role="cover" aria-label="Cover" style="color: red;"'
+      + ' title="Cover image"><input type="file" id="cover" name="Post[cover]"></file-pond>';
+    const CARRIED = [
+      ['class', 'filepond cover'],
+      ['form', 'owner'],
+      ['data-role', 'cover'],
+      ['aria-label', 'Cover'],
+      ['style', 'color: red;'],
+      ['title', 'Cover image'],
+    ];
+
+    function attributes(element, names) {
+      return names.map((name) => [name, element.getAttribute(name)]);
+    }
+
+    test('carries the host attributes over destroy and create', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = HOST;
+      runtime.create('cover');
+      runtime.destroy('cover');
+
+      expect(document.getElementById('cover').outerHTML, 'The input is restored without them.').toBe(
+        '<input type="file" id="cover" name="Post[cover]">',
+      );
+
+      const element = runtime.create('cover');
+
+      expect(element.connectedAttributes, 'The new host starts with the attributes of the previous one.').toEqual(
+        CARRIED.map(([name]) => name),
+      );
+      expect(attributes(element, CARRIED.map(([name]) => name))).toEqual(CARRIED);
+      expect(element.form, 'The `form` attribute keeps the form association.').toBe(document.getElementById('owner'));
+    });
+
+    test('carries the host attributes when an instance is replaced', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = HOST;
+
+      const first = runtime.create('cover');
+
+      first.setAttribute('data-state', 'changed');
+
+      const second = runtime.create('cover');
+
+      expect(second).not.toBe(first);
+      expect(attributes(second, [...CARRIED.map(([name]) => name), 'data-state'])).toEqual([
+        ...CARRIED,
+        ['data-state', 'changed'],
+      ]);
+      expect(second.form).toBe(document.getElementById('owner'));
+    });
+
+    test('does not carry the attributes FilePond manages', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = HOST;
+
+      const first = runtime.create('cover', { noAttribution: true });
+
+      first.setAttribute('aria-description', 'No file selected');
+      first.setAttribute('dragging', '');
+      first.setAttribute('noattribution', '');
+
+      const second = runtime.create('cover');
+
+      expect(second.connectedAttributes).toEqual(CARRIED.map(([name]) => name));
+      expect(['aria-description', 'dragging', 'noattribution'].filter((name) => second.hasAttribute(name))).toEqual([]);
+      expect(second.noAttribution, 'The new configuration applies.').toBe(false);
+    });
+
+    test('leaves the attributes FilePond copies from the input to the input', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<file-pond class="filepond"><input type="file" id="docs" name="Post[docs]"'
+        + ' accept=".pdf" required disabled webkitdirectory></file-pond>';
+
+      const first = runtime.create('docs');
+
+      first.setAttribute('webkitdirectory', '');
+      first.setAttribute('name', 'changed');
+
+      const second = runtime.create('docs');
+
+      expect(second.connectedAttributes, 'The input supplies them.').toEqual(['class']);
+      expect(attributes(second, ['id', 'name', 'accept', 'required', 'disabled'])).toEqual([
+        ['id', 'docs'],
+        ['name', 'Post[docs]'],
+        ['accept', '.pdf'],
+        ['required', ''],
+        ['disabled', ''],
+      ]);
+    });
+
+    test('carries the input attributes the input does not have', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<file-pond class="filepond" accept=".pdf" required disabled webkitdirectory>'
+        + '<input type="file" id="docs" name="Post[docs]"></file-pond>';
+
+      runtime.create('docs');
+
+      const element = runtime.create('docs');
+
+      expect(element.connectedAttributes).toEqual(['class', 'accept', 'required', 'disabled', 'webkitdirectory']);
+    });
+
+    test('carries the attributes set on the element of a bare input', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<form id="owner"></form><input type="file" id="bare" name="bare">';
+      runtime.create('bare').setAttribute('form', 'owner');
+
+      const element = runtime.create('bare');
+
+      expect(element.connectedAttributes).toEqual(['class', 'form']);
+      expect(element.className).toBe('filepond');
+      expect(element.form).toBe(document.getElementById('owner'));
     });
   });
 
@@ -521,6 +658,27 @@ describe('filepond-widget', () => {
       vi.runAllTimers();
 
       expect(element.entries).toEqual(seeded.map(runtime.toEntry));
+    });
+
+    test('restores the entries of the form named by a carried `form` attribute', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<form id="owner"></form>'
+        + '<file-pond form="owner"><input type="file" id="cover" name="cover"></file-pond>';
+
+      const first = runtime.create('cover', { entries: seeded });
+
+      runtime.destroy('cover');
+
+      const second = runtime.create('cover', { entries: seeded });
+
+      first.entries = [];
+      second.entries = [];
+      reset(document.getElementById('owner'));
+      vi.runAllTimers();
+
+      expect(first.entries, 'The destroyed element is left alone.').toEqual([]);
+      expect(second.entries).toEqual(seeded.map(runtime.toEntry));
     });
 
     test('keeps the list when the reset is cancelled', async () => {

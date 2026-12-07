@@ -296,7 +296,9 @@ The bundle adds one global, `window.yii2FilePond`:
 - `create(id, config)` configures the `<file-pond>` element of the input `id`, replacing an existing instance with the
   same id, and returns the element. The widget calls it with the configuration built in PHP.
 - `get(id)` returns the `<file-pond>` element, or `null`.
-- `destroy(id)` removes the element, restores the original file input, and returns whether an instance existed.
+- `destroy(id)` removes the element, restores the original file input, and returns whether an instance existed. The
+  element's own attributes, such as `class`, `form`, `style`, `data-*` and `aria-*`, are kept for the element that a
+  later `create(id, config)` builds; this also applies when `create()` replaces an instance.
 
 The element exposes FilePond's own API, such as `currentEntries`, and dispatches DOM events such as `change` and
 `entrieschange`; see [the JavaScript example](examples.md#accessing-the-element-from-javascript).

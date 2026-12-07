@@ -17536,7 +17536,7 @@
   });
   var instances = /* @__PURE__ */ new Map();
   var snapshots = /* @__PURE__ */ new Map();
-  var restoredClasses = /* @__PURE__ */ new WeakMap();
+  var restoredAttributes = /* @__PURE__ */ new WeakMap();
   var defined = false;
   function toEncodedValue(entry) {
     const { crop, value } = entry.state;
@@ -17608,10 +17608,19 @@
     input.multiple = element.multiple;
     return input;
   }
+  var MANAGED_ATTRIBUTES = Object.freeze(["aria-description", "dragging", "noattribution"]);
+  var INPUT_ATTRIBUTES = Object.freeze(["id", "name", "required", "disabled", "accept", "webkitdirectory"]);
+  function hostAttributes(element, input) {
+    return Array.from(element.attributes, ({ name, value }) => [name, value]).filter(
+      ([name]) => !MANAGED_ATTRIBUTES.includes(name) && !(INPUT_ATTRIBUTES.includes(name) && input.hasAttribute(name))
+    );
+  }
   function wrap(input) {
     const element = document.createElement("file-pond");
     const { nextSibling, parentNode } = input;
-    element.className = restoredClasses.get(input) ?? "filepond";
+    for (const [name, value] of restoredAttributes.get(input) ?? [["class", "filepond"]]) {
+      element.setAttribute(name, value);
+    }
     element.append(input);
     parentNode.insertBefore(element, nextSibling);
     return element;
@@ -17696,7 +17705,7 @@
     }
     instances.delete(id);
     instance.reset.abort();
-    restoredClasses.set(instance.input, instance.element.className);
+    restoredAttributes.set(instance.input, hostAttributes(instance.element, instance.input));
     instance.element.replaceWith(instance.input);
     return true;
   }

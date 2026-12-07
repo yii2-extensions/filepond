@@ -47,9 +47,9 @@
         <button type="reset" id="update-reset">Reset</button>
     </form>
 
-    <!-- Markup rendered by the widget with `options['form']`: the widget posts with a form it is not inside. -->
+    <!-- Markup rendered by the widget with `options['form']` and a `data-*` option, outside the form it posts with. -->
     <form id="detached" action="/echo" method="post" enctype="multipart/form-data"></form>
-    <file-pond class="filepond" form="detached">
+    <file-pond class="filepond" form="detached" data-role="cover">
         <input type="file" id="upload-cover" name="Upload[cover]" accept="image/*">
     </file-pond>
     <input type="hidden" id="upload-cover-crop" name="Upload[cover_crop]" form="detached">

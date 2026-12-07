@@ -67,7 +67,7 @@ export const CropFieldSync = createExtension({
 
 const instances = new Map();
 const snapshots = new Map();
-const restoredClasses = new WeakMap();
+const restoredAttributes = new WeakMap();
 let defined = false;
 
 /**
@@ -213,11 +213,37 @@ function rebuildInput(element) {
   return input;
 }
 
+/**
+ * Host attributes that FilePond writes from its own state: the `aria-description` it computes from the entries and the
+ * validity, the `dragging` flag of an entry drag, and `noattribution`, which reflects the `noAttribution` property that
+ * every `create()` sets from its configuration. They are not carried to a new element.
+ */
+const MANAGED_ATTRIBUTES = Object.freeze(['aria-description', 'dragging', 'noattribution']);
+
+/**
+ * Host attributes that FilePond copies from the file input on connection, taking the value of the input when the input
+ * has the attribute and the value of the host otherwise.
+ */
+const INPUT_ATTRIBUTES = Object.freeze(['id', 'name', 'required', 'disabled', 'accept', 'webkitdirectory']);
+
+/**
+ * Returns the attributes of a host to build its next element with: every attribute except those FilePond manages and
+ * those it copies again from the input, so the next element starts like a host rendered with the input.
+ */
+function hostAttributes(element, input) {
+  return Array.from(element.attributes, ({ name, value }) => [name, value]).filter(
+    ([name]) => !MANAGED_ATTRIBUTES.includes(name) && !(INPUT_ATTRIBUTES.includes(name) && input.hasAttribute(name)),
+  );
+}
+
 function wrap(input) {
   const element = document.createElement('file-pond');
   const { nextSibling, parentNode } = input;
 
-  element.className = restoredClasses.get(input) ?? 'filepond';
+  for (const [name, value] of restoredAttributes.get(input) ?? [['class', 'filepond']]) {
+    element.setAttribute(name, value);
+  }
+
   element.append(input);
   parentNode.insertBefore(element, nextSibling);
 
@@ -346,7 +372,9 @@ export function get(id) {
 /**
  * Destroys the instance created for the given input id: the form reset listener is removed, the `<file-pond>` element
  * is replaced by a clone of the original input, which FilePond had removed, and FilePond tears down the element's
- * extensions.
+ * extensions. The attributes of the element, such as `class`, `form`, `style`, `data-*` and `aria-*`, are kept for the
+ * element that `create()` builds around the input again; attributes that FilePond manages or copies from the input are
+ * not.
  *
  * @param {string} id Input id.
  * @returns {boolean} Whether an instance was destroyed.
@@ -360,7 +388,7 @@ export function destroy(id) {
 
   instances.delete(id);
   instance.reset.abort();
-  restoredClasses.set(instance.input, instance.element.className);
+  restoredAttributes.set(instance.input, hostAttributes(instance.element, instance.input));
   instance.element.replaceWith(instance.input);
 
   return true;
@@ -369,7 +397,8 @@ export function destroy(id) {
 /**
  * Creates or replaces the FilePond instance of an input.
  *
- * The input may be wrapped in `<file-pond>` by the server or bare, in which case it is wrapped. Configuration keys:
+ * The input may be wrapped in `<file-pond>` by the server or bare, in which case it is wrapped in an element with the
+ * class `filepond`, or with the attributes its previous element had when it was destroyed. Configuration keys:
  * `extensions` (`{ name: options }` from the registry), `cropper` (`CropperTransform` props plus `inputId` of the crop
  * field), `encoded`, `entries`, `locale`, `noAttribution` and `workersUrl`.
  *
