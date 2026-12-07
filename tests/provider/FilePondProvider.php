@@ -9,11 +9,29 @@ use yii2\extensions\filepond\tests\FilePondTest;
 /**
  * Data provider for {@see FilePondTest} test cases.
  *
- * Provides widget configurations with their expected crop input names, malformed crop aspect ratios, seeded entries
- * with their expected `poster` values, and application languages with their expected locale codes.
+ * Provides widget configurations with their expected crop input names, widget options with their expected crop mode
+ * markup, malformed crop aspect ratios, seeded entries with their expected `poster` values, and application languages
+ * with their expected locale codes.
  */
 final class FilePondProvider
 {
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function cropFormOptions(): iterable
+    {
+        yield 'no form option' => [
+            [],
+            "<file-pond class=\"filepond\">\n<input id=\"w0\" name=\"avatar\" type=\"file\">\n</file-pond>\n"
+            . '<input id="w0-crop" name="avatar_crop" type="hidden">',
+        ];
+        yield 'form option' => [
+            ['form' => 'upload-form'],
+            "<file-pond class=\"filepond\" form=\"upload-form\">\n<input id=\"w0\" name=\"avatar\" type=\"file\">\n"
+            . "</file-pond>\n" . '<input id="w0-crop" name="avatar_crop" type="hidden" form="upload-form">',
+        ];
+    }
+
     /**
      * @return iterable<string, array{array<string, mixed>, string}>
      */

@@ -17651,6 +17651,24 @@
     });
     element.locale = locale;
   }
+  function restoreOnReset(element, entries) {
+    const controller = new AbortController();
+    const { form } = element;
+    if (form && entries.length > 0) {
+      form.addEventListener(
+        "reset",
+        (event) => {
+          setTimeout(() => {
+            if (!event.defaultPrevented && !controller.signal.aborted) {
+              element.entries = entries.map(toEntry);
+            }
+          });
+        },
+        { signal: controller.signal }
+      );
+    }
+    return controller;
+  }
   function configure(element, config, extensions) {
     const encoded = config.encoded === true;
     element.extensions = extensions;
@@ -17664,7 +17682,9 @@
     exposeFiles(element);
     element.noAttribution = config.noAttribution === true;
     setLocale(element, config.locale ?? f15);
-    element.entries = (config.entries ?? []).map(toEntry);
+    const entries = config.entries ?? [];
+    element.entries = entries.map(toEntry);
+    return restoreOnReset(element, entries);
   }
   function get(id) {
     return instances.get(id)?.element ?? null;
@@ -17675,6 +17695,7 @@
       return false;
     }
     instances.delete(id);
+    instance.reset.abort();
     restoredClasses.set(instance.input, instance.element.className);
     instance.element.replaceWith(instance.input);
     return true;
@@ -17684,8 +17705,7 @@
     destroy(id);
     const { element, input } = mount(id);
     define();
-    configure(element, config, extensions);
-    instances.set(id, { element, input });
+    instances.set(id, { element, input, reset: configure(element, config, extensions) });
     return element;
   }
   window.yii2FilePond = { create, destroy, get };

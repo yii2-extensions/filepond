@@ -67,6 +67,30 @@ final class FilePondTest extends TestCase
     }
 
     /**
+     * @param array<string, mixed> $options
+     */
+    #[DataProviderExternal(FilePondProvider::class, 'cropFormOptions')]
+    public function testCropInputFollowsFormOption(array $options, string $expected): void
+    {
+        $this->mockWebApplication();
+
+        $html = FilePond::widget(
+            [
+                'name' => 'avatar',
+                'crop' => true,
+                'options' => $options,
+                'view' => $this->view(),
+            ],
+        );
+
+        self::assertSame(
+            $expected,
+            $html,
+            'Crop input must belong to the same form as the host.',
+        );
+    }
+
+    /**
      * @param array<string, mixed> $config
      */
     #[DataProviderExternal(FilePondProvider::class, 'cropInputNames')]

@@ -4,8 +4,9 @@
  * `tools/build-assets.mjs` bundles this module, FilePond, Cropper.js and the cropper extension into one script that
  * adds only `window.yii2FilePond`. The server renders `<file-pond><input type="file" id="..."></file-pond>` and calls
  * `yii2FilePond.create(id, config)`. The runtime defines the `<file-pond>` element once and configures each element on
- * its own: extensions from an explicit registry, the entry template, the locale, seeded entries, encoded submission,
- * the crop companion field and the `files` list read by Yii's client-side file validation.
+ * its own: extensions from an explicit registry, the entry template, the locale, seeded entries and their restoration on
+ * form reset, encoded submission, the crop companion field and the `files` list read by Yii's client-side file
+ * validation.
  */
 import { createExtension, defineFilePond } from 'filepond';
 import { DataURLStore } from 'filepond/extensions/data-url-store.js';
@@ -274,6 +275,39 @@ function setLocale(element, locale) {
   element.locale = locale;
 }
 
+/**
+ * Restores the seeded entries when the form of the element is reset. FilePond 5.0.6 resets the list to the entries set
+ * through its `value` property, which builds `{ src }` entries from URLs, so without this a reset empties the list and
+ * the kept values stop posting. FilePond's `formResetCallback` runs after the `reset` event: before `form.reset()`
+ * returns, but after the microtasks queued by the listener when a reset button is clicked. The entries are therefore
+ * restored in a task queued by the listener, unless the reset was cancelled or the instance was destroyed meanwhile.
+ * Elements without seeded entries keep FilePond's reset.
+ *
+ * @param {HTMLElement} element FilePond element.
+ * @param {Array} entries Seeded files.
+ * @returns {AbortController} Controller that removes the listener and cancels a pending restore.
+ */
+export function restoreOnReset(element, entries) {
+  const controller = new AbortController();
+  const { form } = element;
+
+  if (form && entries.length > 0) {
+    form.addEventListener(
+      'reset',
+      (event) => {
+        setTimeout(() => {
+          if (!event.defaultPrevented && !controller.signal.aborted) {
+            element.entries = entries.map(toEntry);
+          }
+        });
+      },
+      { signal: controller.signal },
+    );
+  }
+
+  return controller;
+}
+
 function configure(element, config, extensions) {
   const encoded = config.encoded === true;
 
@@ -291,7 +325,12 @@ function configure(element, config, extensions) {
   exposeFiles(element);
   element.noAttribution = config.noAttribution === true;
   setLocale(element, config.locale ?? defaultLocale);
-  element.entries = (config.entries ?? []).map(toEntry);
+
+  const entries = config.entries ?? [];
+
+  element.entries = entries.map(toEntry);
+
+  return restoreOnReset(element, entries);
 }
 
 /**
@@ -305,8 +344,9 @@ export function get(id) {
 }
 
 /**
- * Destroys the instance created for the given input id: the `<file-pond>` element is replaced by a clone of the
- * original input, which FilePond had removed, and FilePond tears down the element's extensions.
+ * Destroys the instance created for the given input id: the form reset listener is removed, the `<file-pond>` element
+ * is replaced by a clone of the original input, which FilePond had removed, and FilePond tears down the element's
+ * extensions.
  *
  * @param {string} id Input id.
  * @returns {boolean} Whether an instance was destroyed.
@@ -319,6 +359,7 @@ export function destroy(id) {
   }
 
   instances.delete(id);
+  instance.reset.abort();
   restoredClasses.set(instance.input, instance.element.className);
   instance.element.replaceWith(instance.input);
 
@@ -345,8 +386,7 @@ export function create(id, config = {}) {
   const { element, input } = mount(id);
 
   define();
-  configure(element, config, extensions);
-  instances.set(id, { element, input });
+  instances.set(id, { element, input, reset: configure(element, config, extensions) });
 
   return element;
 }

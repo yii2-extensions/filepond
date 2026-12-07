@@ -16,8 +16,9 @@ import { locale as enGB } from 'filepond/locales/en-gb.js';
  *
  * jsdom cannot construct the real `<file-pond>` element, so `defineFilePond` registers a fake element that reproduces
  * what the runtime relies on: on connection it moves the attributes of the slotted file input to the host and removes
- * the input, and like FilePond 5.0.5 it declares a `locale` setter without a getter. Every other property the runtime
- * sets is recorded as a plain property. Custom elements cannot be undefined, so each test starts with the fake element
+ * the input, and like FilePond 5.0.5 it declares a `locale` setter without a getter. Like FilePond it returns its form
+ * owner from `form`, honoring the `form` attribute. Every other property the runtime sets is recorded as a plain
+ * property. Custom elements cannot be undefined, so each test starts with the fake element
  * inactive until the runtime calls `defineFilePond`, which then upgrades the elements on the page.
  */
 const pond = vi.hoisted(() => ({ defined: false }));
@@ -51,6 +52,12 @@ vi.mock('filepond', async (importOriginal) => {
 
     set locale(value) {
       this.localeCalls.push([this, value]);
+    }
+
+    get form() {
+      const id = this.getAttribute('form');
+
+      return (id === null ? this.closest('form') : document.getElementById(id)) ?? undefined;
     }
   }
 
@@ -460,6 +467,138 @@ describe('filepond-widget', () => {
 
       expect(runtime.destroy('avatar')).toBe(false);
       expect(runtime.get('avatar')).toBeNull();
+    });
+  });
+
+  describe('form reset', () => {
+    const seeded = [
+      { name: 'a.jpg', size: 3, type: 'image/jpeg', poster: 'https://example.test/a.jpg', value: 'a.jpg' },
+      { name: 'b.pdf', size: 4, type: 'application/pdf', value: 'b.pdf' },
+    ];
+
+    function reset(form) {
+      const event = new Event('reset', { cancelable: true });
+
+      form.dispatchEvent(event);
+
+      return event;
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    test('restores fresh seeded entries after the reset ran', async () => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { entries: seeded });
+      const initial = element.entries;
+
+      reset(document.querySelector('form'));
+      element.entries = [];
+
+      expect(element.entries, 'FilePond resets the list first.').toEqual([]);
+
+      vi.runAllTimers();
+
+      expect(element.entries, 'The seeded entries are listed again.').toEqual(seeded.map(runtime.toEntry));
+      expect(element.entries[0], 'Each reset gets new entry objects.').not.toBe(initial[0]);
+    });
+
+    test('restores the entries of the form named by the `form` attribute', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<form id="owner"></form>'
+        + '<file-pond form="owner"><input type="file" id="cover" name="cover"></file-pond>';
+
+      const element = runtime.create('cover', { entries: seeded });
+
+      element.entries = [];
+      reset(document.getElementById('owner'));
+      vi.runAllTimers();
+
+      expect(element.entries).toEqual(seeded.map(runtime.toEntry));
+    });
+
+    test('keeps the list when the reset is cancelled', async () => {
+      const { runtime } = await load();
+      const form = document.querySelector('form');
+      const element = runtime.create('gallery', { entries: seeded });
+      const current = [{ name: 'new.png' }];
+
+      form.addEventListener('reset', (event) => event.preventDefault());
+      element.entries = current;
+      reset(form);
+      vi.runAllTimers();
+
+      expect(element.entries).toBe(current);
+    });
+
+    test.each([
+      ['no seeded entry', []],
+      ['missing entries', null],
+    ])('keeps the FilePond reset with %s', async (_label, entries) => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { entries });
+
+      element.entries = [];
+      reset(document.querySelector('form'));
+
+      expect(vi.getTimerCount(), 'No restore is scheduled.').toBe(0);
+    });
+
+    test('ignores an element without a form', async () => {
+      const { runtime } = await load();
+
+      document.body.innerHTML = '<file-pond><input type="file" id="loose" name="loose"></file-pond>';
+
+      const element = runtime.create('loose', { entries: seeded });
+
+      expect(element.form).toBeUndefined();
+      expect(element.entries).toEqual(seeded.map(runtime.toEntry));
+    });
+
+    test('removes the listener on destroy', async () => {
+      const { runtime } = await load();
+      const form = document.querySelector('form');
+
+      runtime.create('gallery', { entries: seeded });
+      runtime.destroy('gallery');
+      reset(form);
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test('cancels a pending restore on destroy', async () => {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { entries: seeded });
+
+      reset(document.querySelector('form'));
+      element.entries = [];
+      runtime.destroy('gallery');
+      vi.runAllTimers();
+
+      expect(element.entries).toEqual([]);
+    });
+
+    test('replaces the listener of a replaced instance', async () => {
+      const { runtime } = await load();
+      const first = runtime.create('gallery', { entries: seeded });
+      const second = runtime.create('gallery', { entries: [seeded[1]] });
+
+      first.entries = [];
+      second.entries = [];
+      reset(document.querySelector('form'));
+
+      expect(vi.getTimerCount(), 'One restore is scheduled.').toBe(1);
+
+      vi.runAllTimers();
+
+      expect(first.entries, 'The replaced element is left alone.').toEqual([]);
+      expect(second.entries, 'The new configuration applies.').toEqual([runtime.toEntry(seeded[1])]);
     });
   });
 

@@ -108,7 +108,9 @@ editor restores the rectangle and its preset.
   `avatar` becomes `avatar_crop` and `Upload[avatar]` becomes `Upload[avatar_crop]` (also for `multiple` inputs). Set
   `cropInputName` to choose another name, for example a model attribute: `Html::getInputName($model, 'avatarCrop')`.
   `EncodedFile::fromUploadedFiles()` gives each upload the next unused object with the same client name and size, so two
-  uploads that share both keep their own crop.
+  uploads that share both keep their own crop. A string `form` in `options` is rendered on this input as well, so a
+  widget placed outside its `<form>` and associated with it by `'options' => ['form' => 'upload-form']` posts the crop
+  with the files.
 - In encoded mode the crop state travels in the payload's `metadata.crop`, and no hidden input is rendered.
 
 `ImageCropper` applies the rectangle on the server.
@@ -173,6 +175,10 @@ never use one as a path. See [update forms](uploads.md#update-forms-and-kept-fil
 
 In single-file mode the list is full while a seeded entry is shown, so the user removes the kept file before choosing a
 new one.
+
+Resetting the form, with a reset button or `form.reset()`, lists the seeded entries again and removes new files and
+their crops, so the kept values post as on load. The entries return in a task queued after the reset, not before
+`form.reset()` returns. A widget without seeded entries is emptied.
 
 ## Extension options
 

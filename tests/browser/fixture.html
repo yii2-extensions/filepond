@@ -38,6 +38,22 @@
         </file-pond>
     </form>
 
+    <!-- Markup rendered by the widget: update form, required multipart crop widget with one seeded entry. -->
+    <form id="update" action="/echo" method="post" enctype="multipart/form-data">
+        <file-pond class="filepond">
+            <input type="file" id="upload-avatar" name="Upload[avatar]" accept="image/*" required>
+        </file-pond>
+        <input type="hidden" id="upload-avatar-crop" name="Upload[avatar_crop]">
+        <button type="reset" id="update-reset">Reset</button>
+    </form>
+
+    <!-- Markup rendered by the widget with `options['form']`: the widget posts with a form it is not inside. -->
+    <form id="detached" action="/echo" method="post" enctype="multipart/form-data"></form>
+    <file-pond class="filepond" form="detached">
+        <input type="file" id="upload-cover" name="Upload[cover]" accept="image/*">
+    </file-pond>
+    <input type="hidden" id="upload-cover-crop" name="Upload[cover_crop]" form="detached">
+
     <script src="/src/asset/dist/yii2-filepond.min.js"></script>
     <script>
         window.globalsAdded = Object.keys(window)
@@ -91,6 +107,27 @@
                 });
                 yii2FilePond.create('upload-documents', {
                     extensions: { ListCountValidator: { minFiles: 2 } },
+                    noAttribution: true,
+                });
+                yii2FilePond.create('upload-avatar', {
+                    cropper: {
+                        aspectRatio: '1:1',
+                        aspectRatios: ['free', '1:1'],
+                        inputId: 'upload-avatar-crop',
+                        labels: {},
+                        options: {},
+                    },
+                    entries: [{ name: 'kept.png', size: 68, type: 'image/png', poster, value: 'uploads/kept.png' }],
+                    noAttribution: true,
+                });
+                yii2FilePond.create('upload-cover', {
+                    cropper: {
+                        aspectRatio: '1:1',
+                        aspectRatios: ['free', '1:1'],
+                        inputId: 'upload-cover-crop',
+                        labels: {},
+                        options: {},
+                    },
                     noAttribution: true,
                 });
                 window.ready = true;

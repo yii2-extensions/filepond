@@ -4,7 +4,7 @@
  * Serves `tests/browser/fixture.html` (the markup the widget renders) with `php -S`, whose router serves the bundled
  * PHP locales as JSON under `/locale/<code>` and echoes submitted forms as JSON, together with the result of
  * `EncodedFile::fromUploadedFiles()` for every multipart field posted with its crop field. The tests add files, edit
- * crops and submit in multipart and encoded mode. Run with `npm run test:browser` after `npm run build`. The Chromium
+ * crops, reset forms and submit in multipart and encoded mode. Run with `npm run test:browser` after `npm run build`. The Chromium
  * binary is `CHROMIUM_PATH`, the Playwright browser when installed, or `/usr/bin/chromium`.
  */
 import assert from 'node:assert/strict';
@@ -165,9 +165,12 @@ async function waitForEntries(id, count) {
 }
 
 async function openEditor(id, index = 0) {
-  // FilePond renders the image view of an entry only once it is in the viewport.
-  await page.locator(`file-pond#${id}`).scrollIntoViewIfNeeded();
-  await page.locator(`file-pond#${id} [part~="media-button-edit"]`).nth(index).click();
+  // FilePond virtualizes the entries outside the viewport and renders the image view of an entry only once it is in the
+  // viewport, so the entry itself is scrolled into view before its edit button is looked up.
+  const entry = page.locator(`file-pond#${id} [part~="entry-list-item"]`).nth(index);
+
+  await entry.scrollIntoViewIfNeeded();
+  await entry.locator('[part~="media-button-edit"]').click();
   await page.locator('dialog.yii2-filepond-cropper[open]').waitFor();
   await page.waitForFunction(() => {
     const image = document.querySelector('dialog.yii2-filepond-cropper cropper-image')?.$image;
@@ -499,6 +502,92 @@ describe('yii2-filepond bundle', () => {
     const crop = await page.evaluate(() => document.getElementById('upload-file').currentEntries[0].state.crop);
 
     assert.equal(crop, null);
+    assert.deepEqual(errors, []);
+  });
+
+  for (const [label, reset] of [
+    ['form.reset()', () => page.evaluate(() => document.getElementById('update').reset())],
+    ['a reset button', () => page.locator('#update-reset').click()],
+  ]) {
+    test(`restores the seeded entry and clears the crop field on ${label}`, async () => {
+      const names = () => page.evaluate(
+        () => document.getElementById('upload-avatar').currentEntries.map((entry) => entry.name),
+      );
+
+      await waitForEntries('upload-avatar', 1);
+      await waitForValid('upload-avatar');
+      await page.locator('file-pond#upload-avatar').scrollIntoViewIfNeeded();
+      await page.locator('file-pond#upload-avatar [part~="entry-button"]', { hasText: 'Remove' }).click();
+      await waitForEntries('upload-avatar', 0);
+      await page.waitForFunction(() => document.getElementById('upload-avatar').validity.valueMissing);
+      await addFiles('upload-avatar', [await createImage('photo.png', 300, 200)]);
+      await waitForEntries('upload-avatar', 1);
+      await waitForValid('upload-avatar');
+      await openEditor('upload-avatar');
+      await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__button--primary').click();
+      await page.locator('dialog.yii2-filepond-cropper').waitFor({ state: 'detached' });
+      await page.waitForFunction(() => document.getElementById('upload-avatar-crop').value !== '');
+
+      assert.deepEqual(await names(), ['photo.png'], 'The new file replaces the seeded entry.');
+
+      await reset();
+      await page.waitForFunction(() => document.getElementById('upload-avatar').currentEntries[0]?.name === 'kept.png');
+      await waitForValid('upload-avatar');
+      await page.waitForFunction(() => document.getElementById('upload-avatar-crop').value === '');
+      await page.waitForFunction(
+        () => new FormData(document.getElementById('update')).getAll('Upload[avatar]').join() === 'uploads/kept.png',
+      );
+
+      assert.deepEqual(await names(), ['kept.png'], 'Only the seeded entry is listed.');
+
+      const echo = await submit('update');
+
+      assert.deepEqual(echo.post.Upload, { avatar: 'uploads/kept.png', avatar_crop: '' });
+      assert.equal(echo.files.Upload, undefined, 'No file is posted.');
+      assert.deepEqual(echo.crops, { 'Upload[avatar]': [] });
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  test('posts the crop field with a widget outside its form', async () => {
+    const image = await createImage('cover.png', 600, 400);
+    const owners = await page.evaluate(() => ['upload-cover', 'upload-cover-crop'].map((id) => {
+      const element = document.getElementById(id);
+
+      return [element.form?.id, element.closest('form')];
+    }));
+
+    assert.deepEqual(owners, [['detached', null], ['detached', null]], 'Both fields belong to the form by its id.');
+
+    await addFiles('upload-cover', [image]);
+    await waitForValid('upload-cover');
+    await openEditor('upload-cover');
+    await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__button--primary').click();
+    await page.locator('dialog.yii2-filepond-cropper').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.getElementById('upload-cover-crop').value !== '');
+    await waitForValid('upload-cover');
+    await waitForPostedFiles('detached', 'Upload[cover]', 1);
+
+    const [field] = JSON.parse(await page.inputValue('#upload-cover-crop'));
+    const echo = await submit('detached');
+    const { rect } = field.crop;
+
+    assert.equal(field.name, 'cover.png');
+    assert.equal(field.crop.aspectRatio, 1);
+    assert.deepEqual(echo.files.Upload.name, { cover: 'cover.png' });
+    assert.deepEqual(echo.files.Upload.tmp_name, { cover: image.buffer.length });
+    assert.deepEqual(JSON.parse(echo.post.Upload.cover_crop), [field]);
+    assert.deepEqual(echo.crops['Upload[cover]'], [
+      {
+        md5: md5(image.buffer),
+        rect: {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        },
+      },
+    ]);
     assert.deepEqual(errors, []);
   });
 

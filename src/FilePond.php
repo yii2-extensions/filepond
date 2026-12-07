@@ -460,7 +460,8 @@ final class FilePond extends InputWidget
      * Renders the `<file-pond>` host with the native file input, plus the hidden crop input in multipart crop mode.
      *
      * Classes and other widget options go on the host, without `form-control`, because FilePond removes the native
-     * input once it upgrades the element.
+     * input once it upgrades the element. A string `form` option also goes on the crop input, so the crop is posted
+     * with the form that receives the files.
      *
      * @return string Rendered markup.
      */
@@ -495,7 +496,13 @@ final class FilePond extends InputWidget
         $html = '<file-pond' . Attributes::render($attributes) . ">\n{$input}\n</file-pond>";
 
         if ($this->crop && $this->encoded === false) {
-            $html .= "\n" . InputHidden::tag()->id("{$this->inputId}-crop")->name($this->getCropInputName())->render();
+            $form = $attributes['form'] ?? null;
+
+            $html .= "\n" . InputHidden::tag()
+                ->id("{$this->inputId}-crop")
+                ->name($this->getCropInputName())
+                ->form(is_string($form) ? $form : null)
+                ->render();
         }
 
         return $html;
