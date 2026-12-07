@@ -13,7 +13,7 @@ use Xepozz\InternalMocker\{Mocker, MockerState};
 use yii2\extensions\filepond\tests\support\stub\MockerFunctions;
 
 /**
- * PHPUnit extension that registers internal-function mocks for the `file` namespace.
+ * PHPUnit extension that registers internal-function mocks for the `file` and `i18n` namespaces.
  */
 final class MockerExtension implements Extension
 {
@@ -128,6 +128,12 @@ final class MockerExtension implements Extension
                 'name' => 'is_writable',
                 'function' => static fn(string $filename): bool => MockerFunctions::is_writable($filename),
             ],
+        ];
+
+        $mocks[] = [
+            'namespace' => 'yii2\extensions\filepond\i18n',
+            'name' => 'realpath',
+            'function' => static fn(string $path): string|false => MockerFunctions::realpath($path),
         ];
 
         $mocker = new Mocker(stubPath: __DIR__ . '/internal-mocker-stubs.php');

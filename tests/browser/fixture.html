@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>yii2-filepond smoke test</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/src/asset/dist/yii2-filepond.min.css">
+  <script>window.globalsBefore = Object.keys(window);</script>
+</head>
+<body>
+  <!-- Markup rendered by the widget: multipart mode with the crop companion field. -->
+  <form id="multipart" action="/echo" method="post" enctype="multipart/form-data">
+    <file-pond class="filepond custom-host">
+      <input type="file" id="upload-file" name="Upload[file]" accept="image/*" required>
+    </file-pond>
+    <input type="hidden" id="upload-file-crop" name="Upload[file_crop]">
+  </form>
+
+  <!-- Markup rendered by the widget: encoded mode, several files, one seeded entry. -->
+  <form id="encoded" action="/echo" method="post" enctype="multipart/form-data">
+    <file-pond class="filepond">
+      <input type="file" id="upload-files" name="Upload[files][]" multiple>
+    </file-pond>
+  </form>
+
+  <script src="/src/asset/dist/yii2-filepond.min.js"></script>
+  <script>
+    window.globalsAdded = Object.keys(window)
+      .filter((key) => key !== 'globalsBefore' && !window.globalsBefore.includes(key));
+
+    const poster = 'data:image/png;base64,'
+      + 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+    fetch('/locale/es-es')
+      .then((response) => response.json())
+      .then((locale) => {
+        yii2FilePond.create('upload-file', {
+          cropper: {
+            aspectRatio: '1:1',
+            aspectRatios: ['free', '1:1', '16:9'],
+            inputId: 'upload-file-crop',
+            labels: {},
+            options: {},
+          },
+          encoded: false,
+          entries: [],
+          extensions: { FileSizeValidator: { maxSize: 5242880 } },
+          locale: null,
+          noAttribution: true,
+          workersUrl: null,
+        });
+        yii2FilePond.create('upload-files', {
+          cropper: {
+            aspectRatio: null,
+            aspectRatios: ['free', '1:1'],
+            inputId: null,
+            labels: { apply: 'Aplicar' },
+            options: {},
+          },
+          encoded: true,
+          entries: [{ name: 'existing.png', size: 68, type: 'image/png', poster, value: 'uploads/existing.png' }],
+          extensions: { FileMimeTypeValidator: { accept: ['image/*', 'text/plain'] } },
+          locale,
+          noAttribution: false,
+          workersUrl: new URL('/src/asset/dist/workers/', location.href).href,
+        });
+        window.ready = true;
+      });
+  </script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 {
     "name": "yii2-extensions/filepond",
     "type": "yii2-extension",
-    "description": "FilePond file upload widget for Yii2 with Cropper.js image editing, previews, validation plugins, and server-side helpers for encoded uploads.",
+    "description": "FilePond 5 file upload widget for Yii2 with Cropper.js crop editing, multipart and encoded uploads, and server-side cropping.",
     "homepage": "https://yii2-framework.github.io/docs/extensions/filepond/",
     "keywords": [
         "cropper",
@@ -42,11 +42,11 @@
         "php-forge/foxy": "^0.4",
         "php-forge/support": "^0.3",
         "phpstan/extension-installer": "^1.4",
-        "phpstan/phpstan-phpunit": "^2.0",
+        "phpstan/phpstan-phpunit": "^2.1",
         "phpstan/phpstan-strict-rules": "^2.0.3",
         "phpunit/phpunit": "^12.5",
         "xepozz/internal-mocker": "^1.4",
-        "yii2-extensions/phpstan": "^0.5"
+        "yii2-extensions/phpstan": "^0.6"
     },
     "suggest": {
         "ext-gd": "Required by `ImageCropper` to apply crop rectangles on the server."
@@ -66,7 +66,6 @@
         "branch-alias": {
             "dev-main": "0.3.x-dev"
         },
-        "foxy": true,
         "skills": {
             "source": "skills"
         }
@@ -80,6 +79,9 @@
             "yiisoft/yii2-composer": true
         },
         "foxy": {
+            "enable-packages": {
+                "yiisoft/yii2": false
+            },
             "manager": "npm"
         }
     },

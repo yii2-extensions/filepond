@@ -7,9 +7,13 @@ namespace yii2\extensions\filepond\file;
 use finfo;
 use InvalidArgumentException;
 use JsonException;
+use RuntimeException;
+use yii\web\UploadedFile;
 use yii2\extensions\filepond\exception\Message;
 
+use function array_is_list;
 use function base64_decode;
+use function file_get_contents;
 use function get_debug_type;
 use function is_array;
 use function is_float;
@@ -18,13 +22,19 @@ use function is_string;
 use function json_decode;
 use function pathinfo;
 use function round;
+use function str_starts_with;
 use function strlen;
 use function strtolower;
+use function trim;
 
 /**
- * Represents a file submitted by the FilePond File Encode plugin as a base64 JSON payload.
+ * Represents a file submitted through the FilePond widget, either as an encoded JSON payload or as a multipart upload.
  *
- * @see https://pqina.nl/filepond/docs/api/plugins/file-encode/
+ * Encoded mode posts one JSON object per file, `{name, type, data, metadata}`, where `data` is the base64 content and
+ * `metadata.crop` the optional crop state; {@see fromInput()} decodes it, and {@see partition()} also separates the
+ * plain `value` strings posted for kept seeded entries. Multipart mode posts regular uploads plus a
+ * companion crop input; {@see fromUploadedFiles()} reads them. Both produce the same object, so
+ * {@see ImageCropper} and {@see FileSaver} handle either mode.
  */
 final readonly class EncodedFile
 {
@@ -41,7 +51,7 @@ final readonly class EncodedFile
          */
         public string $type,
         /**
-         * FilePond item metadata, such as `crop` or `poster`.
+         * File metadata, such as the `crop` state written by the crop editor.
          *
          * @var array<string, mixed>
          */
@@ -53,7 +63,7 @@ final readonly class EncodedFile
     ) {}
 
     /**
-     * Creates a file from a decoded File Encode payload.
+     * Creates a file from a decoded encoded-mode payload.
      *
      * @param array<array-key, mixed> $payload Payload with `name` and base64 `data`, plus optional `type` and
      * `metadata`.
@@ -109,7 +119,8 @@ final readonly class EncodedFile
      * Creates the files submitted by one FilePond input.
      *
      * Accepts the raw request value: a JSON string for single inputs, a list of JSON strings or decoded payloads
-     * for multiple inputs, and `null` or empty values when nothing was selected.
+     * for multiple inputs, and `null` or empty values when nothing was selected. Kept files of seeded entries, which
+     * post their plain `value` string, are rejected; use {@see partition()} for inputs that may contain them.
      *
      * @param mixed $input Request value of the FilePond input.
      *
@@ -119,41 +130,17 @@ final readonly class EncodedFile
      */
     public static function fromInput(mixed $input): array
     {
-        if ($input === null || $input === '' || $input === []) {
-            return [];
-        }
-
-        if (is_string($input)) {
-            return [self::fromJson($input)];
-        }
-
-        if (!is_array($input)) {
-            throw new InvalidArgumentException(
-                Message::ENCODED_FILE_INVALID_PAYLOAD->getMessage(get_debug_type($input)),
-            );
-        }
-
         $files = [];
 
-        foreach ($input as $item) {
-            if ($item === null || $item === '') {
-                continue;
-            }
-
-            $files[] = match (true) {
-                is_string($item) => self::fromJson($item),
-                is_array($item) => self::fromArray($item),
-                default => throw new InvalidArgumentException(
-                    Message::ENCODED_FILE_INVALID_PAYLOAD->getMessage(get_debug_type($item)),
-                ),
-            };
+        foreach (self::items($input) as $item) {
+            $files[] = self::fromItem($item);
         }
 
         return $files;
     }
 
     /**
-     * Creates a file from the JSON string submitted by the File Encode plugin.
+     * Creates a file from the JSON string submitted for one file in encoded mode.
      *
      * @param string $json JSON object with `name`, `type`, `data`, and optional `metadata`.
      *
@@ -180,6 +167,76 @@ final readonly class EncodedFile
         }
 
         return self::fromArray($payload);
+    }
+
+    /**
+     * Creates a file from a multipart upload, reading its temporary file.
+     *
+     * @param UploadedFile $file Uploaded file, for example from {@see UploadedFile::getInstance()}.
+     * @param array<string, mixed> $metadata File metadata, such as `['crop' => ['rect' => [...], 'aspectRatio' => 1]]`.
+     *
+     * @throws InvalidArgumentException if the upload reports a PHP upload error.
+     * @throws RuntimeException if the temporary file cannot be read.
+     *
+     * @return self File with the uploaded content, client name, and client MIME type.
+     */
+    public static function fromUploadedFile(UploadedFile $file, array $metadata = []): self
+    {
+        if ($file->error !== UPLOAD_ERR_OK) {
+            throw new InvalidArgumentException(
+                Message::UPLOADED_FILE_ERROR->getMessage($file->name, $file->error),
+            );
+        }
+
+        $data = $file->tempName === '' ? false : @file_get_contents($file->tempName);
+
+        if ($data === false) {
+            throw new RuntimeException(
+                Message::UPLOADED_FILE_UNREADABLE->getMessage($file->name),
+            );
+        }
+
+        return new self($file->name, $file->type, $metadata, $data);
+    }
+
+    /**
+     * Creates the files of one multipart FilePond input, attaching the crop state posted in its companion crop input.
+     *
+     * The crop input holds a JSON array of `{name, size, crop}` entries, where `crop` is `{rect: {x, y, width, height},
+     * aspectRatio}` or `null`. Each upload receives the first unused entry with the same client name and byte size as
+     * its `crop` metadata; entries without a matching upload, such as those of kept files, are ignored.
+     *
+     * @param array<array-key, UploadedFile> $files Uploaded files, for example from {@see UploadedFile::getInstances()}.
+     * @param string|null $cropJson Value of the companion crop input, or `null` or an empty string when absent.
+     *
+     * @throws InvalidArgumentException if an upload reports a PHP upload error, or the crop input is malformed.
+     * @throws RuntimeException if a temporary file cannot be read.
+     *
+     * @return list<self> Files in upload order.
+     */
+    public static function fromUploadedFiles(array $files, string|null $cropJson): array
+    {
+        $entries = self::parseCropEntries($cropJson);
+
+        $result = [];
+
+        foreach ($files as $file) {
+            $metadata = [];
+
+            foreach ($entries as $index => $entry) {
+                if ($entry['name'] === $file->name && $entry['size'] === $file->size) {
+                    unset($entries[$index]);
+
+                    $metadata = $entry['crop'] === null ? [] : ['crop' => $entry['crop']];
+
+                    break;
+                }
+            }
+
+            $result[] = self::fromUploadedFile($file, $metadata);
+        }
+
+        return $result;
     }
 
     /**
@@ -255,6 +312,39 @@ final readonly class EncodedFile
     }
 
     /**
+     * Splits the request value of one FilePond input into new files and the values of kept files.
+     *
+     * In encoded mode the widget posts one JSON object payload per new file and, for each seeded entry still in the
+     * list, its plain `value` string, such as a stored file name. A string is a kept value when, after trimming, it
+     * does not start with `{`; every other item is parsed exactly as {@see fromInput()} does, and `null` or
+     * empty-string items are skipped.
+     *
+     * @param mixed $input Request value of the FilePond input.
+     *
+     * @throws InvalidArgumentException if the value or one of its payloads is not valid.
+     *
+     * @return array{files: list<self>, values: list<string>} Decoded files and kept values, each in submission order.
+     */
+    public static function partition(mixed $input): array
+    {
+        $files = [];
+        $values = [];
+
+        foreach (self::items($input) as $item) {
+            if (is_string($item) && str_starts_with(trim($item), '{') === false) {
+                $values[] = $item;
+            } else {
+                $files[] = self::fromItem($item);
+            }
+        }
+
+        return [
+            'files' => $files,
+            'values' => $values,
+        ];
+    }
+
+    /**
      * Returns a copy with different content, for example after server-side processing.
      *
      * @param string $data New binary content.
@@ -266,5 +356,129 @@ final readonly class EncodedFile
     public function withData(string $data, string|null $type = null, string|null $name = null): self
     {
         return new self($name ?? $this->name, $type ?? $this->type, $this->metadata, $data);
+    }
+
+    /**
+     * Creates a file from one item of the request value.
+     *
+     * @param mixed $item JSON string or decoded payload.
+     *
+     * @throws InvalidArgumentException if the item is neither a string nor an array, or is not a valid payload.
+     *
+     * @return self Decoded file.
+     */
+    private static function fromItem(mixed $item): self
+    {
+        return match (true) {
+            is_string($item) => self::fromJson($item),
+            is_array($item) => self::fromArray($item),
+            default => throw new InvalidArgumentException(
+                Message::ENCODED_FILE_INVALID_PAYLOAD->getMessage(get_debug_type($item)),
+            ),
+        };
+    }
+
+    /**
+     * Returns the submitted items of the request value, skipping `null` and empty-string items.
+     *
+     * @param mixed $input Request value of the FilePond input.
+     *
+     * @throws InvalidArgumentException if the value is neither `null`, a string, nor an array.
+     *
+     * @return list<mixed> Items in submission order.
+     */
+    private static function items(mixed $input): array
+    {
+        if ($input === null || $input === '') {
+            return [];
+        }
+
+        if (is_string($input)) {
+            return [$input];
+        }
+
+        if (!is_array($input)) {
+            throw new InvalidArgumentException(
+                Message::ENCODED_FILE_INVALID_PAYLOAD->getMessage(get_debug_type($input)),
+            );
+        }
+
+        $items = [];
+
+        foreach ($input as $item) {
+            if ($item !== null && $item !== '') {
+                $items[] = $item;
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Decodes and validates the companion crop input.
+     *
+     * @param string|null $cropJson JSON array of `{name, size, crop}` entries, or `null` or an empty string.
+     *
+     * @throws InvalidArgumentException if the JSON is malformed, is not an array, or an entry has an invalid shape.
+     *
+     * @return array<int, array{name: string, size: int, crop: array<array-key, mixed>|null}> Validated entries.
+     */
+    private static function parseCropEntries(string|null $cropJson): array
+    {
+        if ($cropJson === null || $cropJson === '') {
+            return [];
+        }
+
+        try {
+            $payload = json_decode($cropJson, true, flags: JSON_THROW_ON_ERROR);
+        } catch (JsonException $exception) {
+            throw new InvalidArgumentException(
+                Message::CROP_INPUT_INVALID_JSON->getMessage($exception->getMessage()),
+                $exception->getCode(),
+                $exception,
+            );
+        }
+
+        if (!is_array($payload) || !array_is_list($payload)) {
+            throw new InvalidArgumentException(
+                Message::CROP_INPUT_INVALID_PAYLOAD->getMessage(),
+            );
+        }
+
+        $entries = [];
+
+        foreach ($payload as $index => $entry) {
+            if (!is_array($entry)) {
+                throw new InvalidArgumentException(
+                    Message::CROP_INPUT_INVALID_ENTRY->getMessage($index, get_debug_type($entry)),
+                );
+            }
+
+            $name = $entry['name'] ?? null;
+            $size = $entry['size'] ?? null;
+            $crop = $entry['crop'] ?? null;
+
+            if (!is_string($name)) {
+                throw new InvalidArgumentException(
+                    Message::CROP_INPUT_INVALID_KEY->getMessage($index, 'name', 'string'),
+                );
+            }
+
+            if (!is_int($size)) {
+                throw new InvalidArgumentException(
+                    Message::CROP_INPUT_INVALID_KEY->getMessage($index, 'size', 'int'),
+                );
+            }
+
+            if ($crop !== null && !is_array($crop)) {
+                throw new InvalidArgumentException(
+                    Message::CROP_INPUT_INVALID_KEY->getMessage($index, 'crop', 'object|null'),
+                );
+            }
+
+            $entries[$index] = ['name' => $name, 'size' => $size, 'crop' => $crop];
+        }
+
+        return $entries;
     }
 }

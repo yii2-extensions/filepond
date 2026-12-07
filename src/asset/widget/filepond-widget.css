@@ -1,7 +1,42 @@
-/* Widget styles for yii2-extensions/filepond. */
+/* Light-DOM styles for the `<file-pond>` host rendered by yii2-extensions/filepond. */
 
-/* Keep the drop label vertically centered in the compact panel layout. */
-.filepond--root[data-style-panel-layout~="compact"] .filepond--drop-label {
-  bottom: 0;
-  height: auto;
+/*
+ * Theme defaults that fit Bootstrap 5 forms without requiring Bootstrap: each value reads the Bootstrap variable when
+ * the page defines it and falls back to a standalone value otherwise. FilePond derives its own colors from `Canvas` and
+ * `CanvasText`, so the element follows the inherited `color-scheme`; override any `--default-*` property on the host.
+ */
+file-pond.filepond {
+  --default-accent-color: var(--bs-primary, #0d6efd);
+  --default-accent-color-text: #ffffff;
+  --default-background-color: var(--bs-secondary-bg, color-mix(in srgb, CanvasText 8%, Canvas));
+  --default-border:
+    var(--bs-border-width, 1px) solid var(--bs-border-color, color-mix(in srgb, CanvasText 20%, Canvas));
+  --default-border-radius: var(--bs-border-radius-lg, 0.5rem);
+  --default-color: var(--bs-body-color, CanvasText);
+
+  color: var(--bs-body-color, inherit);
+  font-family: var(--bs-body-font-family, inherit);
+}
+
+/* Bootstrap color modes without the Bootstrap stylesheet (Bootstrap itself already sets `color-scheme`). */
+[data-bs-theme="dark"] file-pond.filepond {
+  color-scheme: dark;
+}
+
+[data-bs-theme="light"] file-pond.filepond {
+  color-scheme: light;
+}
+
+/*
+ * Validation states. FilePond removes the slotted input, so Yii and Bootstrap validation classes land on the host
+ * element; `.was-validated` covers Bootstrap's native validation pattern through the element's form validity.
+ */
+file-pond.filepond.is-invalid,
+.was-validated file-pond.filepond:invalid {
+  --default-border: var(--bs-border-width, 1px) solid var(--bs-form-invalid-border-color, #dc3545);
+}
+
+file-pond.filepond.is-valid,
+.was-validated file-pond.filepond:valid {
+  --default-border: var(--bs-border-width, 1px) solid var(--bs-form-valid-border-color, #198754);
 }

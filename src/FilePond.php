@@ -4,114 +4,90 @@ declare(strict_types=1);
 
 namespace yii2\extensions\filepond;
 
-use UIAwesome\Html\Form\InputFile;
-use UIAwesome\Html\Helper\CSSClass;
+use RuntimeException;
+use stdClass;
+use UIAwesome\Html\Form\{InputFile, InputHidden};
+use UIAwesome\Html\Helper\{Attributes, CSSClass};
 use Yii;
 use yii\base\{InvalidConfigException, Model};
-use yii\helpers\{Html, Json};
+use yii\helpers\{Html, Json, Url};
 use yii\web\{JsExpression, View};
 use yii\widgets\InputWidget;
-use yii2\extensions\filepond\asset\{CropperAsset, FilePondAsset, FilePondCropperAsset, FilePondWidgetAsset, Plugin};
+use yii2\extensions\filepond\asset\FilePondAsset;
 use yii2\extensions\filepond\exception\Message;
+use yii2\extensions\filepond\i18n\FilePondLocale;
 
 use function array_diff;
 use function array_filter;
-use function array_key_exists;
 use function array_map;
 use function array_replace;
-use function array_values;
+use function implode;
 use function is_array;
 use function is_string;
 use function preg_match;
 use function preg_split;
+use function str_ends_with;
+use function substr;
 
 /**
- * Renders a FilePond file input with plugin management, localized labels, and optional Cropper.js image editing.
+ * Renders a FilePond 5 file input with validation extensions, a localized interface, and optional Cropper.js crop
+ * editing.
  *
- * Typed properties map to the FilePond options of the same name; `null` values and empty arrays are omitted. Every
- * other FilePond option is passed through {@see $config}, where JavaScript callbacks are expressed as
- * {@see JsExpression}. Options mapped by {@see Plugin::option()} register their plugin and asset bundle when `true`
- * in the effective options; disabled plugins load nothing. Core options such as {@see $allowMultiple} do not register
- * a plugin.
+ * The widget renders a `<file-pond>` element around a native file input, registers {@see FilePondAsset}, and creates
+ * the instance with `yii2FilePond.create(id, config)` at {@see View::POS_END}. By default the form posts regular
+ * multipart uploads; {@see $encoded} posts one JSON payload per file instead. Typed properties configure FilePond
+ * extensions only when set, and {@see $extensions} passes options to any extension, merged last, with
+ * {@see JsExpression} values for callbacks.
  *
- * @see https://pqina.nl/filepond/docs/api/instance/properties/
+ * The interface uses the bundled FilePond locale closest to the application language, loaded by {@see FilePondLocale},
+ * with {@see $locale} overriding it per key. The crop editor labels use the `yii.filepond` message category.
+ *
+ * @see https://filepond.com/docs/
  */
 final class FilePond extends InputWidget
 {
     /**
-     * Message category used for the widget labels.
+     * Message category of the crop editor labels and the validator messages.
      */
     public const string TRANSLATION_CATEGORY = 'yii.filepond';
+
     /**
-     * @var list<string> Accepted MIME types or wildcards such as `image/*`, enforced by the File Validate Type plugin.
+     * Default Cropper.js aspect ratio presets.
+     */
+    private const array ASPECT_RATIOS = [
+        'free',
+        '1:1',
+        '16:9',
+        '4:3',
+        '3:2',
+    ];
+    /**
+     * @var list<string> Accepted MIME types or wildcards such as `image/*`, rendered as the `accept` attribute and
+     * enforced by the `FileMimeTypeValidator` extension.
      */
     public array $acceptedFileTypes = [];
     /**
-     * Whether to encode files as base64 JSON payloads submitted with the form.
-     */
-    public bool $allowFileEncode = true;
-    /**
-     * Whether to render a poster image for items that carry `metadata.poster`.
-     */
-    public bool $allowFilePoster = false;
-    /**
-     * Whether to rename files on the client through `fileRenameFunction`.
-     */
-    public bool $allowFileRename = false;
-    /**
-     * Whether to validate file sizes on the client.
-     */
-    public bool $allowFileSizeValidation = true;
-    /**
-     * Whether to validate file types on the client.
-     */
-    public bool $allowFileTypeValidation = true;
-    /**
-     * Whether to crop image previews to {@see $imageCropAspectRatio}.
-     */
-    public bool $allowImageCrop = false;
-    /**
-     * Whether to open the Cropper.js editor for image items.
+     * Whether to enable the Cropper.js crop editor for image entries.
      *
-     * The widget registers {@see CropperAsset} and {@see FilePondCropperAsset}, and sets the FilePond `imageEditEditor`
-     * option to `yii2FilePond.cropper.createEditor()` with the {@see $cropper} options unless {@see $config} sets it.
-     * The editor confirms a `crop` metadata object in source image pixels, which the Image Transform plugin applies on
-     * the client and {@see \yii2\extensions\filepond\file\ImageCropper} applies on the server.
+     * The editor stores a `crop` state, `{rect: {x, y, width, height}, aspectRatio}`, in source image pixels; the image
+     * itself is posted unchanged. In multipart mode the state is posted in the hidden input named by
+     * {@see $cropInputName}; in encoded mode it travels in the payload `metadata.crop`. Apply it on the server with
+     * {@see \yii2\extensions\filepond\file\ImageCropper}.
      */
-    public bool $allowImageEdit = false;
+    public bool $crop = false;
     /**
-     * Whether to correct image orientation from EXIF data.
+     * @var string|null Initial crop aspect ratio in `width:height` format, for example `1:1`, or `null` for a free
+     * selection; requires {@see $crop}.
      */
-    public bool $allowImageExifOrientation = true;
+    public string|null $cropAspectRatio = null;
     /**
-     * Whether to render image previews.
+     * @var string|null Name of the hidden crop input rendered in multipart mode, or `null` to derive it from the input
+     * name: `Upload[file]` becomes `Upload[file_crop]` and `avatar` becomes `avatar_crop`.
      */
-    public bool $allowImagePreview = true;
+    public string|null $cropInputName = null;
     /**
-     * Whether to apply crop, resize, and output transforms on the client before submission.
-     */
-    public bool $allowImageTransform = false;
-    /**
-     * Whether to accept multiple files; the input name receives the `[]` suffix.
-     */
-    public bool $allowMultiple = false;
-    /**
-     * Whether to render PDF previews.
-     */
-    public bool $allowPdfPreview = false;
-    /**
-     * Whether to load FilePond, its plugins, and Cropper.js from the CDN instead of publishing them.
-     */
-    public bool $cdn = false;
-    /**
-     * @var array<string, mixed> FilePond options merged last, overriding typed properties and localized labels.
-     */
-    public array $config = [];
-    /**
-     * Cropper.js editor options; requires {@see $allowImageEdit}.
+     * Cropper.js editor options; requires {@see $crop}.
      *
-     * - `aspectRatio`: initial ratio as `width:height`, a number, or `null`/`free` for any selection; defaults to
-     *   {@see $imageCropAspectRatio}.
      * - `aspectRatios`: preset buttons; defaults to `['free', '1:1', '16:9', '4:3', '3:2']`, where `free` renders the
      *   translated label.
      * - `labels`: texts replacing the translated `title`, `apply`, `cancel`, `reset`, `zoomIn`, `zoomOut`, and `free`.
@@ -121,37 +97,90 @@ final class FilePond extends InputWidget
      */
     public array $cropper = [];
     /**
-     * @var list<mixed> Initial FilePond `files`, either sources or `{source, options}` entries.
+     * Whether to post each file as a JSON payload, `{name, type, data, metadata}`, instead of a multipart upload.
+     *
+     * Decode the payloads with {@see \yii2\extensions\filepond\file\EncodedFile::fromInput()} and validate them with
+     * {@see \yii2\extensions\filepond\validator\EncodedFileValidator}.
      */
-    public array $files = [];
+    public bool $encoded = false;
     /**
-     * @var string|null Crop aspect ratio in `width:height` format, for example `1:1`.
+     * Existing files shown when the widget loads, for example on update forms.
+     *
+     * Each entry is an object with `name`, `size`, `type`, an optional `poster` image URL, and an optional `value`
+     * string posted in place of a file so the form can keep it. Relative `poster` URLs are converted to absolute URLs;
+     * URLs with a scheme, including `data:` URIs, and protocol-relative URLs are kept as given.
+     *
+     * @var list<array<string, mixed>>
      */
-    public string|null $imageCropAspectRatio = null;
+    public array $entries = [];
     /**
-     * @var string|null Drop area label, or `null` to use the localized default.
+     * @var array<string, mixed> FilePond extension options keyed by extension name, merged last over the options
+     * derived from the typed properties.
      */
-    public string|null $labelIdle = null;
+    public array $extensions = [];
+    /**
+     * @var array<string, mixed> `MediaResolutionValidator` options, such as `minWidth`, `maxHeight`,
+     * `minResolution`, `minAspectRatio`, or `maxAspectRatio`; empty to disable the validator.
+     */
+    public array $imageResolution = [];
+    /**
+     * `ImageBitmapTransform` options, such as `width`, `height`, `type`, or `compression`; empty to disable the
+     * transform.
+     *
+     * When configured, every image is re-encoded in the browser before it is posted.
+     *
+     * @var array<string, mixed>
+     */
+    public array $imageTransform = [];
+    /**
+     * @var array<string, mixed> FilePond locale strings keyed by message name, merged last over the resolved locale,
+     * for example `['descriptionBrowseDrop' => 'Drop images or [browse]']`.
+     */
+    public array $locale = [];
     /**
      * @var int|null Maximum number of files, or `null` for no limit.
      */
     public int|null $maxFiles = null;
     /**
-     * @var int|string|null Maximum file size in bytes or as a FilePond size string such as `2MB`.
+     * @var int|string|null Maximum file size in bytes or as a FilePond size string such as `5MB`, or `null` for no
+     * limit.
      */
     public int|string|null $maxFileSize = null;
     /**
-     * @var int|string|null Maximum total size of all files in bytes or as a FilePond size string.
+     * @var int|string|null Maximum total size of all files in bytes or as a FilePond size string, enforced by the
+     * `ListSizeValidator` extension as `maxListSize`, or `null` for no limit.
      */
     public int|string|null $maxTotalFileSize = null;
     /**
-     * @var int|string|null Minimum file size in bytes or as a FilePond size string.
+     * @var int|null Minimum number of files, or `null` for no limit.
+     */
+    public int|null $minFiles = null;
+    /**
+     * @var int|string|null Minimum file size in bytes or as a FilePond size string, or `null` for no limit.
      */
     public int|string|null $minFileSize = null;
+    /**
+     * Whether to accept multiple files; the input name receives the `[]` suffix.
+     */
+    public bool $multiple = false;
+    /**
+     * Whether to hide the FilePond attribution link.
+     */
+    public bool $noAttribution = false;
+    /**
+     * @var array<string, mixed>|null `FileNameTransform` options, such as `sanitizeName`, or `null` to disable the
+     * transform.
+     */
+    public array|null $rename = null;
     /**
      * Whether the input is required for form submission.
      */
     public bool $required = false;
+    /**
+     * @var string|null Base URL of the published FilePond worker scripts, required under a Content Security Policy
+     * without `worker-src blob:`, or `null` to use inline `blob:` workers.
+     */
+    public string|null $workersUrl = null;
 
     /**
      * Input ID used for the FilePond instance.
@@ -159,68 +188,10 @@ final class FilePond extends InputWidget
     private string $inputId = '';
 
     /**
-     * Returns the FilePond options passed to `FilePond.create()`.
+     * Initializes the input ID and validates the crop configuration.
      *
-     * @return array<string, mixed> Localized labels, typed properties, and {@see $config} merged in that order.
-     */
-    public function getOptions(): array
-    {
-        $typed = [
-            'acceptedFileTypes' => $this->acceptedFileTypes === [] ? null : $this->acceptedFileTypes,
-            'allowFileEncode' => $this->allowFileEncode,
-            'allowFilePoster' => $this->allowFilePoster,
-            'allowFileRename' => $this->allowFileRename,
-            'allowFileSizeValidation' => $this->allowFileSizeValidation,
-            'allowFileTypeValidation' => $this->allowFileTypeValidation,
-            'allowImageCrop' => $this->allowImageCrop,
-            'allowImageEdit' => $this->allowImageEdit,
-            'allowImageExifOrientation' => $this->allowImageExifOrientation,
-            'allowImagePreview' => $this->allowImagePreview,
-            'allowImageTransform' => $this->allowImageTransform,
-            'allowMultiple' => $this->allowMultiple,
-            'allowPdfPreview' => $this->allowPdfPreview,
-            'files' => $this->files === [] ? null : $this->files,
-            'imageCropAspectRatio' => $this->imageCropAspectRatio,
-            'labelIdle' => $this->labelIdle,
-            'maxFiles' => $this->maxFiles,
-            'maxFileSize' => $this->maxFileSize,
-            'maxTotalFileSize' => $this->maxTotalFileSize,
-            'minFileSize' => $this->minFileSize,
-            'required' => $this->required,
-        ];
-
-        $options = [
-            ...array_filter($typed, static fn(mixed $value): bool => $value !== null),
-            ...$this->config,
-        ];
-
-        $options = [...$this->getLabels($options), ...$options];
-
-        if (self::isEnabled($options, 'allowImageEdit') && array_key_exists('imageEditEditor', $options) === false) {
-            $cropperOptions = $this->getCropperOptions($options['imageCropAspectRatio'] ?? null);
-
-            $options['imageEditEditor'] = new JsExpression(
-                'yii2FilePond.cropper.createEditor(' . Json::htmlEncode($cropperOptions) . ')',
-            );
-        }
-
-        return $options;
-    }
-
-    /**
-     * Returns the plugins enabled by the effective options.
-     *
-     * @return list<Plugin> Enabled plugins in registration order.
-     */
-    public function getPlugins(): array
-    {
-        return self::filterPlugins($this->getOptions());
-    }
-
-    /**
-     * Initializes the input ID and validates the crop and editor configuration.
-     *
-     * @throws InvalidConfigException if {@see $imageCropAspectRatio} or {@see $cropper} is misconfigured.
+     * @throws InvalidConfigException if {@see $cropAspectRatio} is malformed, or {@see $cropAspectRatio} or
+     * {@see $cropper} is set without {@see $crop}.
      */
     public function init(): void
     {
@@ -230,31 +201,42 @@ final class FilePond extends InputWidget
 
         $this->inputId = is_string($id) ? $id : ($this->getId() ?? '');
 
-        if ($this->imageCropAspectRatio !== null) {
-            self::assertAspectRatio($this->imageCropAspectRatio);
+        if ($this->cropAspectRatio !== null) {
+            self::assertAspectRatio($this->cropAspectRatio);
+
+            if ($this->crop === false) {
+                throw new InvalidConfigException(
+                    Message::CROP_ASPECT_RATIO_REQUIRES_CROP->getMessage(),
+                );
+            }
         }
 
-        if ($this->cropper !== [] && self::isEnabled($this->getOptions(), 'allowImageEdit') === false) {
+        if ($this->cropper !== [] && $this->crop === false) {
             throw new InvalidConfigException(
-                Message::CROPPER_REQUIRES_IMAGE_EDIT->getMessage(),
+                Message::CROPPER_REQUIRES_CROP->getMessage(),
             );
         }
     }
 
     /**
-     * Registers the assets and the initialization script for the effective options, and renders the file input.
+     * Registers the asset bundle and the initialization script, and renders the `<file-pond>` element.
      *
-     * @throws InvalidConfigException if an npm package version cannot be resolved in CDN mode.
+     * @throws RuntimeException if the bundled FilePond locale cannot be loaded.
      *
-     * @return string Rendered file input element.
+     * @return string Rendered `<file-pond>` element, followed by the hidden crop input in multipart crop mode.
      */
     public function run(): string
     {
-        $options = $this->getOptions();
+        $view = $this->getView();
 
-        $this->registerAssets($options);
+        FilePondAsset::register($view);
 
-        return $this->renderInput($options);
+        $view->registerJs(
+            'yii2FilePond.create(' . Json::htmlEncode($this->inputId) . ', ' . Json::htmlEncode($this->getConfig()) . ');',
+            View::POS_END,
+        );
+
+        return $this->renderElement();
     }
 
     /**
@@ -278,30 +260,67 @@ final class FilePond extends InputWidget
     }
 
     /**
-     * Returns the plugins enabled by the given options.
+     * Returns the options without `null` values, or `null` when none remains.
      *
-     * @param array<string, mixed> $options Effective FilePond options.
+     * @param array<string, mixed> $options Extension options.
      *
-     * @return list<Plugin> Plugins whose option is `true`, in registration order.
+     * @return array<string, mixed>|null Options with a value, or `null` to omit the extension.
      */
-    private static function filterPlugins(array $options): array
+    private static function filled(array $options): array|null
     {
-        return array_values(
-            array_filter(
-                Plugin::cases(),
-                static fn(Plugin $plugin): bool => self::isEnabled($options, $plugin->option()),
-            ),
-        );
+        $options = array_filter($options, static fn(mixed $value): bool => $value !== null);
+
+        return $options === [] ? null : $options;
     }
 
     /**
-     * Returns the Cropper.js editor options, merging {@see $cropper} over the defaults and localized labels.
+     * Returns the runtime configuration passed to `yii2FilePond.create()`.
      *
-     * @param mixed $aspectRatio Effective `imageCropAspectRatio`, used as the initial editor ratio.
+     * @throws RuntimeException if the bundled FilePond locale cannot be loaded.
      *
-     * @return array<string, mixed> Editor options with localized labels.
+     * @return array<string, mixed> Configuration in the order of the runtime contract.
      */
-    private function getCropperOptions(mixed $aspectRatio): array
+    private function getConfig(): array
+    {
+        return [
+            'encoded' => $this->encoded,
+            'noAttribution' => $this->noAttribution,
+            'workersUrl' => $this->workersUrl,
+            'locale' => $this->getLocale(),
+            'extensions' => $this->getExtensions(),
+            'entries' => $this->getEntries(),
+            'cropper' => $this->crop ? $this->getCropperConfig() : null,
+        ];
+    }
+
+    /**
+     * Returns the name of the hidden crop input.
+     *
+     * @return string {@see $cropInputName}, or the input name without `[]` with `_crop` appended inside its last
+     * brackets.
+     */
+    private function getCropInputName(): string
+    {
+        if ($this->cropInputName !== null) {
+            return $this->cropInputName;
+        }
+
+        $name = $this->getInputName();
+
+        if (str_ends_with($name, '[]')) {
+            $name = substr($name, 0, -2);
+        }
+
+        return str_ends_with($name, ']') ? substr($name, 0, -1) . '_crop]' : "{$name}_crop";
+    }
+
+    /**
+     * Returns the Cropper.js editor configuration, merging {@see $cropper} over the defaults and localized labels.
+     *
+     * @return array<string, mixed> Editor configuration with the ID of the hidden crop input, or `null` as `inputId`
+     * in encoded mode.
+     */
+    private function getCropperConfig(): array
     {
         $labels = [
             'apply' => Yii::t(self::TRANSLATION_CATEGORY, 'Apply'),
@@ -315,18 +334,75 @@ final class FilePond extends InputWidget
 
         $custom = $this->cropper['labels'] ?? [];
 
-        $options = array_replace(
+        $config = array_replace(
             [
-                'aspectRatio' => $aspectRatio,
-                'aspectRatios' => ['free', '1:1', '16:9', '4:3', '3:2'],
+                'aspectRatio' => $this->cropAspectRatio,
+                'aspectRatios' => self::ASPECT_RATIOS,
+                'labels' => [],
                 'options' => [],
             ],
             $this->cropper,
         );
 
-        $options['labels'] = array_replace($labels, is_array($custom) ? $custom : []);
+        $config['labels'] = array_replace($labels, is_array($custom) ? $custom : []);
+        $config['options'] = self::object($config['options']);
+        $config['inputId'] = $this->encoded ? null : "{$this->inputId}-crop";
 
-        return $options;
+        return $config;
+    }
+
+    /**
+     * Returns the seeded entries with relative `poster` URLs converted to absolute URLs.
+     *
+     * A `poster` with a URI scheme, such as `https:`, `data:` or `blob:`, and a protocol-relative URL are kept as
+     * given.
+     *
+     * @return list<array<string, mixed>> Entries in their configured order.
+     */
+    private function getEntries(): array
+    {
+        $entries = [];
+
+        foreach ($this->entries as $entry) {
+            $poster = $entry['poster'] ?? null;
+
+            if (is_string($poster) && $poster !== '' && preg_match('/^[a-z][a-z\d+.-]*:/i', $poster) !== 1) {
+                $entry['poster'] = Url::to($poster, true);
+            }
+
+            $entries[] = $entry;
+        }
+
+        return $entries;
+    }
+
+    /**
+     * Returns the extension options derived from the typed properties, with {@see $extensions} merged last.
+     *
+     * @return array<string, mixed>|stdClass Extension options keyed by extension name, or an empty object.
+     */
+    private function getExtensions(): array|stdClass
+    {
+        $derived = array_filter(
+            [
+                'FileSizeValidator' => self::filled(['minSize' => $this->minFileSize, 'maxSize' => $this->maxFileSize]),
+                'FileMimeTypeValidator' => $this->acceptedFileTypes === [] ? null : ['accept' => $this->acceptedFileTypes],
+                'ListCountValidator' => self::filled(['minFiles' => $this->minFiles, 'maxFiles' => $this->maxFiles]),
+                'ListSizeValidator' => self::filled(['maxListSize' => $this->maxTotalFileSize]),
+                'FileNameTransform' => $this->rename,
+                'ImageBitmapTransform' => $this->imageTransform === [] ? null : $this->imageTransform,
+                'MediaResolutionValidator' => $this->imageResolution === [] ? null : $this->imageResolution,
+            ],
+            static fn(array|null $options): bool => $options !== null,
+        );
+
+        $extensions = $derived;
+
+        foreach ($this->extensions as $name => $options) {
+            $extensions[$name] = is_array($options) ? array_replace($derived[$name] ?? [], $options) : $options;
+        }
+
+        return $extensions === [] ? new stdClass() : array_map(self::object(...), $extensions);
     }
 
     /**
@@ -344,112 +420,38 @@ final class FilePond extends InputWidget
     }
 
     /**
-     * Returns the localized FilePond labels for the given options.
+     * Returns the FilePond locale for the application language, with {@see $locale} merged last.
      *
-     * @param array<string, mixed> $options Typed properties merged with {@see $config}.
+     * @throws RuntimeException if the bundled FilePond locale cannot be loaded.
      *
-     * @return array<string, string> Localized labels for the core and the enabled validation plugins.
+     * @return array<array-key, mixed> Locale strings keyed by message name.
      */
-    private function getLabels(array $options): array
+    private function getLocale(): array
     {
-        $labels = [
-            'labelIdle' => Yii::t(
-                self::TRANSLATION_CATEGORY,
-                'Drag & Drop your files or <span class="filepond--label-action"> Browse </span>',
-            ),
-        ];
-
-        if (self::isEnabled($options, 'allowFileSizeValidation')) {
-            $labels += [
-                'labelMaxFileSize' => Yii::t(self::TRANSLATION_CATEGORY, 'Maximum file size is {filesize}'),
-                'labelMaxFileSizeExceeded' => Yii::t(self::TRANSLATION_CATEGORY, 'File is too large'),
-                'labelMaxTotalFileSize' => Yii::t(self::TRANSLATION_CATEGORY, 'Maximum total file size is {filesize}'),
-                'labelMaxTotalFileSizeExceeded' => Yii::t(self::TRANSLATION_CATEGORY, 'Maximum total size exceeded'),
-                'labelMinFileSize' => Yii::t(self::TRANSLATION_CATEGORY, 'Minimum file size is {filesize}'),
-                'labelMinFileSizeExceeded' => Yii::t(self::TRANSLATION_CATEGORY, 'File is too small'),
-            ];
-        }
-
-        if (self::isEnabled($options, 'allowFileTypeValidation')) {
-            $labels += [
-                'fileValidateTypeLabelExpectedTypes' => Yii::t(
-                    self::TRANSLATION_CATEGORY,
-                    'Expects {allButLastType} or {lastType}',
-                ),
-                'labelFileTypeNotAllowed' => Yii::t(self::TRANSLATION_CATEGORY, 'File type not allowed'),
-            ];
-        }
-
-        return $labels;
+        return [...FilePondLocale::load(Yii::$app->language), ...$this->locale];
     }
 
     /**
-     * Returns the script that creates the FilePond instance through `yii2FilePond.create()`.
+     * Returns an empty JSON object for an empty array, so options always encode as objects.
      *
-     * @param array<string, mixed> $options Effective FilePond options.
-     * @param list<Plugin> $plugins Plugins enabled by the options.
+     * @param mixed $value Option value.
      *
-     * @return string JavaScript statement that initializes the input.
+     * @return mixed The value, or an empty object when it is an empty array.
      */
-    private function getScript(array $options, array $plugins): string
+    private static function object(mixed $value): mixed
     {
-        $names = array_map(static fn(Plugin $plugin): string => $plugin->value, $plugins);
-
-        return 'yii2FilePond.create('
-            . Json::htmlEncode($this->inputId) . ', '
-            . Json::htmlEncode($names) . ', '
-            . Json::htmlEncode($options)
-            . ');';
+        return $value === [] ? new stdClass() : $value;
     }
 
     /**
-     * Returns whether the option is set to `true`.
+     * Renders the `<file-pond>` host with the native file input, plus the hidden crop input in multipart crop mode.
      *
-     * @param array<string, mixed> $options Effective FilePond options.
-     * @param string $option FilePond option name.
+     * Classes and other widget options go on the host, without `form-control`, because FilePond removes the native
+     * input once it upgrades the element.
      *
-     * @return bool `true` when the option is exactly `true`, `false` otherwise.
+     * @return string Rendered markup.
      */
-    private static function isEnabled(array $options, string $option): bool
-    {
-        return ($options[$option] ?? null) === true;
-    }
-
-    /**
-     * Registers the core, enabled plugin, runtime, and editor bundles, followed by the initialization script.
-     *
-     * @param array<string, mixed> $options Effective FilePond options.
-     */
-    private function registerAssets(array $options): void
-    {
-        $view = $this->getView();
-
-        $plugins = self::filterPlugins($options);
-
-        FilePondAsset::registerWith($view, $this->cdn);
-
-        foreach ($plugins as $plugin) {
-            $plugin->assetClass()::registerWith($view, $this->cdn);
-        }
-
-        FilePondWidgetAsset::register($view);
-
-        if (self::isEnabled($options, 'allowImageEdit')) {
-            CropperAsset::registerWith($view, $this->cdn);
-            FilePondCropperAsset::register($view);
-        }
-
-        $view->registerJs($this->getScript($options, $plugins), View::POS_END);
-    }
-
-    /**
-     * Renders the file input with the `filepond` class in place of `form-control`.
-     *
-     * @param array<string, mixed> $options Effective FilePond options.
-     *
-     * @return string Rendered file input element.
-     */
-    private function renderInput(array $options): string
+    private function renderElement(): string
     {
         $attributes = $this->options;
 
@@ -467,14 +469,22 @@ final class FilePond extends InputWidget
             $attributes['value'],
         );
 
-        CSSClass::add($attributes, [...array_diff($classes === false ? [] : $classes, ['form-control']), 'filepond']);
+        CSSClass::add($attributes, ['filepond', ...array_diff($classes === false ? [] : $classes, ['form-control'])]);
 
-        return InputFile::tag()
-            ->attributes($attributes)
+        $input = InputFile::tag()
             ->id($this->inputId)
             ->name($this->getInputName())
-            ->multiple(self::isEnabled($options, 'allowMultiple') ? true : null)
-            ->required(self::isEnabled($options, 'required') ? true : null)
+            ->accept($this->acceptedFileTypes === [] ? null : implode(',', $this->acceptedFileTypes))
+            ->multiple($this->multiple ? true : null)
+            ->required($this->required ? true : null)
             ->render();
+
+        $html = '<file-pond' . Attributes::render($attributes) . ">\n{$input}\n</file-pond>";
+
+        if ($this->crop && $this->encoded === false) {
+            $html .= "\n" . InputHidden::tag()->id("{$this->inputId}-crop")->name($this->getCropInputName())->render();
+        }
+
+        return $html;
     }
 }

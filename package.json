@@ -1,31 +1,21 @@
 {
     "license": "BSD-3-Clause",
+    "type": "module",
     "scripts": {
         "build": "node tools/build-assets.mjs",
+        "test:browser": "node --test \"tests/browser/**/*.test.mjs\"",
         "test:js": "vitest run --coverage",
         "test:mutation": "stryker run"
-    },
-    "dependencies": {
-        "cropperjs": "^2.3.1",
-        "filepond": "^4.32.14",
-        "filepond-plugin-file-encode": "^2.1.14",
-        "filepond-plugin-file-poster": "^2.5.2",
-        "filepond-plugin-file-rename": "^1.1.8",
-        "filepond-plugin-file-validate-size": "^2.2.8",
-        "filepond-plugin-file-validate-type": "^1.2.9",
-        "filepond-plugin-image-crop": "^2.0.6",
-        "filepond-plugin-image-edit": "^1.6.3",
-        "filepond-plugin-image-exif-orientation": "^1.0.11",
-        "filepond-plugin-image-preview": "^4.6.12",
-        "filepond-plugin-image-transform": "^3.8.8",
-        "filepond-plugin-pdf-preview": "^1.0.4"
     },
     "devDependencies": {
         "@stryker-mutator/core": "^10.1.1",
         "@stryker-mutator/vitest-runner": "^10.1.1",
         "@vitest/coverage-v8": "^5.1.2",
+        "cropperjs": "^2.3.1",
         "esbuild": "^0.28.2",
+        "filepond": "~5.0.6",
         "jsdom": "^31.0.1",
-        "vitest": "^5.0.3"
+        "playwright": "^1.65.2",
+        "vitest": "^5.1.2"
     }
 }

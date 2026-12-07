@@ -1,0 +1,6 @@
+{
+    "FileSizeValidator": ["minSize", "maxSize"],
+    "FileMimeTypeValidator": ["accept"],
+    "ListCountValidator": ["minFiles", "maxFiles"],
+    "ListSizeValidator": ["maxListSize"]
+}

@@ -1,14 +1,14 @@
 /* Cropper.js editor dialog for yii2-extensions/filepond. */
 
 .yii2-filepond-cropper {
-  --yii2-filepond-cropper-accent: #4f6ef7;
-  --yii2-filepond-cropper-background: #ffffff;
-  --yii2-filepond-cropper-border: #e2e5ec;
+  --yii2-filepond-cropper-accent: var(--bs-primary, #4f6ef7);
+  --yii2-filepond-cropper-background: var(--bs-body-bg, #ffffff);
+  --yii2-filepond-cropper-border: var(--bs-border-color, #e2e5ec);
   --yii2-filepond-cropper-canvas: #1f2229;
-  --yii2-filepond-cropper-control: #f2f3f6;
-  --yii2-filepond-cropper-control-active: #dde3fd;
-  --yii2-filepond-cropper-foreground: #1f2229;
-  --yii2-filepond-cropper-radius: 0.75rem;
+  --yii2-filepond-cropper-control: var(--bs-tertiary-bg, #f2f3f6);
+  --yii2-filepond-cropper-control-active: var(--bs-primary-bg-subtle, #dde3fd);
+  --yii2-filepond-cropper-foreground: var(--bs-body-color, #1f2229);
+  --yii2-filepond-cropper-radius: var(--bs-border-radius-xl, 0.75rem);
 
   background: var(--yii2-filepond-cropper-background);
   border: 1px solid var(--yii2-filepond-cropper-border);
@@ -17,20 +17,38 @@
   color: var(--yii2-filepond-cropper-foreground);
   display: flex;
   flex-direction: column;
+  font-family: var(--bs-body-font-family, inherit);
   max-height: calc(100vh - 2rem);
   max-width: calc(100vw - 2rem);
   padding: 0;
   width: 48rem;
 }
 
+/*
+ * Dark fallbacks. Bootstrap variables win when the page defines them, so a Bootstrap page keeps its own color mode;
+ * without Bootstrap the dialog follows `[data-bs-theme="dark"]` or, unless the page opts into light, the OS setting.
+ */
+[data-bs-theme="dark"] .yii2-filepond-cropper {
+  --yii2-filepond-cropper-accent: var(--bs-primary, #6d86f9);
+  --yii2-filepond-cropper-background: var(--bs-body-bg, #1d2026);
+  --yii2-filepond-cropper-border: var(--bs-border-color, #343842);
+  --yii2-filepond-cropper-canvas: #0f1114;
+  --yii2-filepond-cropper-control: var(--bs-tertiary-bg, #2a2e37);
+  --yii2-filepond-cropper-control-active: var(--bs-primary-bg-subtle, #35416f);
+  --yii2-filepond-cropper-foreground: var(--bs-body-color, #e9ebf0);
+
+  color-scheme: dark;
+}
+
 @media (prefers-color-scheme: dark) {
-  .yii2-filepond-cropper {
-    --yii2-filepond-cropper-background: #1d2026;
-    --yii2-filepond-cropper-border: #343842;
+  :root:not([data-bs-theme="light"]) .yii2-filepond-cropper {
+    --yii2-filepond-cropper-accent: var(--bs-primary, #6d86f9);
+    --yii2-filepond-cropper-background: var(--bs-body-bg, #1d2026);
+    --yii2-filepond-cropper-border: var(--bs-border-color, #343842);
     --yii2-filepond-cropper-canvas: #0f1114;
-    --yii2-filepond-cropper-control: #2a2e37;
-    --yii2-filepond-cropper-control-active: #35416f;
-    --yii2-filepond-cropper-foreground: #e9ebf0;
+    --yii2-filepond-cropper-control: var(--bs-tertiary-bg, #2a2e37);
+    --yii2-filepond-cropper-control-active: var(--bs-primary-bg-subtle, #35416f);
+    --yii2-filepond-cropper-foreground: var(--bs-body-color, #e9ebf0);
   }
 }
 

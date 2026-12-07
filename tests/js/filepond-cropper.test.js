@@ -1,11 +1,33 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 /**
- * Unit tests for the Cropper.js editor adapter (`src/asset/cropper/filepond-cropper.js`).
+ * Unit tests for the Cropper.js editor (`src/asset/cropper/filepond-cropper.js`).
  *
- * Cropper.js is replaced by a fake that exposes the element API the adapter uses; jsdom lacks `<dialog>` modality and
- * object URLs, so both are stubbed.
+ * Cropper.js is replaced by a fake exposing the element API the editor uses; jsdom lacks `<dialog>` modality and object
+ * URLs, so both are stubbed. The `CropperTransform` extension itself runs against real FilePond in
+ * `filepond-extensions.test.js`.
  */
+const cropper = vi.hoisted(() => ({ image: null, instances: [], selection: null }));
+
+vi.mock('cropperjs', () => ({
+  default: class FakeCropper {
+    constructor(element, options) {
+      this.element = element;
+      this.options = options;
+      this.destroy = vi.fn();
+      cropper.instances.push(this);
+    }
+
+    getCropperImage() {
+      return cropper.image;
+    }
+
+    getCropperSelection() {
+      return cropper.selection;
+    }
+  },
+}));
+
 const CLASS = 'yii2-filepond-cropper';
 const ICONS = {
   reset:
@@ -53,8 +75,6 @@ class FakeCropperImage {
     this.$image = { naturalWidth: 1200, naturalHeight: 800 };
     this.transform = transform;
     this.readyCallbacks = [];
-    this.$center = vi.fn();
-    this.$resetTransform = vi.fn();
     this.$zoom = vi.fn();
   }
 
@@ -80,7 +100,6 @@ class FakeSelection {
     this.aspectRatio = undefined;
     this.parentElement = parentHeight === null ? null : { offsetHeight: parentHeight };
     this.$center = vi.fn();
-    this.$reset = vi.fn();
     this.$change = vi.fn((nextX, nextY, nextWidth, nextHeight) => {
       this.x = nextX;
       this.y = nextY;
@@ -90,52 +109,10 @@ class FakeSelection {
   }
 }
 
-/**
- * Installs a fake Cropper.js constructor and returns the state it records.
- */
-function installCropper({ image = new FakeCropperImage(), selection = new FakeSelection(), umd = true } = {}) {
-  const state = { image, instances: [], selection };
-
-  class FakeCropper {
-    constructor(element, options) {
-      this.element = element;
-      this.options = options;
-      this.destroy = vi.fn();
-      state.instances.push(this);
-    }
-
-    getCropperImage() {
-      return state.image;
-    }
-
-    getCropperSelection() {
-      return state.selection;
-    }
-  }
-
-  window.Cropper = umd ? { Cropper: FakeCropper } : FakeCropper;
-
-  return state;
-}
-
-async function loadAdapter() {
+async function load() {
   vi.resetModules();
 
-  await import('../../src/asset/cropper/filepond-cropper.js');
-
-  return window.yii2FilePond.cropper;
-}
-
-async function openEditor(options, instructions) {
-  const adapter = await loadAdapter();
-  const editor = adapter.createEditor(options);
-
-  editor.onconfirm = vi.fn();
-  editor.oncancel = vi.fn();
-  editor.onclose = vi.fn();
-  editor.open(new Blob(['image']), instructions);
-
-  return { editor, ...queryDialog() };
+  return import('../../src/asset/cropper/filepond-cropper.js');
 }
 
 function queryDialog() {
@@ -152,7 +129,25 @@ function queryDialog() {
   };
 }
 
-function load(image) {
+/**
+ * Opens the dialog with settings normalized like the extension does and returns its parts and settled state.
+ */
+async function openEditor(props = {}, previousCrop = null) {
+  const module = await load();
+  const controller = new AbortController();
+  const file = new Blob(['image'], { type: 'image/png' });
+  const outcome = { settled: false };
+  const promise = module.openCropDialog(file, module.createSettings(props), previousCrop, controller.signal);
+
+  promise.then(
+    (value) => Object.assign(outcome, { settled: true, value }),
+    (error) => Object.assign(outcome, { error, settled: true }),
+  );
+
+  return { controller, file, module, outcome, promise, ...queryDialog() };
+}
+
+function loadImage(image) {
   image.dispatchEvent(new Event('load'));
 }
 
@@ -164,8 +159,13 @@ function pressed(buttons) {
   ]);
 }
 
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 describe('filepond-cropper', () => {
   beforeEach(() => {
+    cropper.image = new FakeCropperImage();
+    cropper.instances = [];
+    cropper.selection = new FakeSelection();
     HTMLDialogElement.prototype.showModal = vi.fn(function () {
       this.setAttribute('open', '');
     });
@@ -177,27 +177,12 @@ describe('filepond-cropper', () => {
   });
 
   afterEach(() => {
-    delete window.Cropper;
-    delete window.yii2FilePond;
     delete HTMLDialogElement.prototype.showModal;
     delete HTMLDialogElement.prototype.close;
     delete window.URL.createObjectURL;
     delete window.URL.revokeObjectURL;
     document.body.innerHTML = '';
     vi.restoreAllMocks();
-  });
-
-  describe('runtime registration', () => {
-    test('preserves members registered before the adapter loads', async () => {
-      const create = vi.fn();
-
-      window.yii2FilePond = { create };
-
-      const adapter = await loadAdapter();
-
-      expect(window.yii2FilePond.create, 'Existing members must survive.').toBe(create);
-      expect(Object.keys(adapter), 'Public API surface.').toEqual(['createEditor', 'parseAspectRatio']);
-    });
   });
 
   describe('parseAspectRatio', () => {
@@ -223,42 +208,211 @@ describe('filepond-cropper', () => {
       [undefined, null],
       [{}, null],
     ])('parses %j as %j', async (value, expected) => {
-      const adapter = await loadAdapter();
+      const { parseAspectRatio } = await load();
 
-      expect(adapter.parseAspectRatio(value)).toBe(expected);
+      expect(parseAspectRatio(value)).toBe(expected);
     });
   });
 
-  describe('createEditor', () => {
-    test('returns an editor implementing the Image Edit contract', async () => {
-      const adapter = await loadAdapter();
-      const editor = adapter.createEditor({ aspectRatio: '1:1' });
+  describe('createSettings', () => {
+    test('falls back to the defaults', async () => {
+      const { DEFAULT_ASPECT_RATIOS, DEFAULT_LABELS, createSettings } = await load();
 
-      expect(editor, 'Callbacks must start unset.').toMatchObject({
-        cropAspectRatio: '1:1',
-        oncancel: null,
-        onclose: null,
-        onconfirm: null,
+      expect(createSettings({})).toEqual({
+        aspectRatio: undefined,
+        aspectRatios: DEFAULT_ASPECT_RATIOS,
+        labels: DEFAULT_LABELS,
+        options: {},
       });
-      expect(typeof editor.open, 'Editor must expose `open`.').toBe('function');
+      expect(DEFAULT_ASPECT_RATIOS, 'Default presets.').toEqual(['free', '1:1', '16:9', '4:3', '3:2']);
+      expect(DEFAULT_LABELS, 'Default labels.').toEqual({
+        apply: 'Apply',
+        cancel: 'Cancel',
+        free: 'Free',
+        reset: 'Reset',
+        title: 'Edit image',
+        zoomIn: 'Zoom in',
+        zoomOut: 'Zoom out',
+      });
     });
 
-    test('defaults the aspect ratio to `null`', async () => {
-      const adapter = await loadAdapter();
+    test('merges labels and copies options', async () => {
+      const { createSettings } = await load();
+      const options = { background: false };
+      const settings = createSettings({
+        aspectRatio: '1:1',
+        aspectRatios: ['1:1'],
+        labels: { apply: 'Aplicar' },
+        options,
+      });
 
-      expect(adapter.createEditor().cropAspectRatio, 'Default ratio must be free.').toBeNull();
+      expect(settings).toEqual({
+        aspectRatio: '1:1',
+        aspectRatios: ['1:1'],
+        labels: expect.objectContaining({ apply: 'Aplicar', cancel: 'Cancel' }),
+        options: { background: false },
+      });
+      expect(settings.options, 'Options must be copied.').not.toBe(options);
     });
 
-    test('renders default labels and presets without options', async () => {
-      installCropper();
+    test('ignores presets that are not a list', async () => {
+      const { DEFAULT_ASPECT_RATIOS, createSettings } = await load();
 
-      const adapter = await loadAdapter();
+      expect(createSettings({ aspectRatios: 'free' }).aspectRatios).toBe(DEFAULT_ASPECT_RATIOS);
+    });
+  });
 
-      adapter.createEditor().open(new Blob(['image']));
+  describe('isCroppable', () => {
+    test.each([
+      [new Blob([''], { type: 'image/png' }), true],
+      [new File([''], 'a.jpg', { type: 'image/jpeg' }), true],
+      [new Blob([''], { type: 'image/svg+xml' }), false],
+      [new Blob([''], { type: 'x-image/png' }), false],
+      [new Blob([''], { type: 'text/plain' }), false],
+      [{ type: 'image/png' }, false],
+      [undefined, false],
+    ])('accepts %o: %j', async (file, expected) => {
+      const { isCroppable } = await load();
 
-      const { apply, cancel, dialog, ratios, tools } = queryDialog();
+      expect(isCroppable(file)).toBe(expected);
+    });
+  });
 
-      expect(dialog.querySelector(`.${CLASS}__title`).textContent, 'Default title.').toBe('Edit image');
+  describe('rectangles', () => {
+    test('maps a canvas selection to source pixels', async () => {
+      const { toSourceRectangle } = await load();
+
+      expect(toSourceRectangle({ x: 150, y: 50, width: 300, height: 300 }, cropper.image)).toEqual({
+        x: 300,
+        y: 100,
+        width: 600,
+        height: 600,
+      });
+    });
+
+    test('accounts for zoom and translation', async () => {
+      const { toSourceRectangle } = await load();
+      const image = new FakeCropperImage([0.25, 0, 0, 0.5, 10, 20]);
+
+      expect(toSourceRectangle({ x: 572.5, y: 320, width: 75, height: 100 }, image)).toEqual({
+        x: 450,
+        y: 200,
+        width: 300,
+        height: 200,
+      });
+    });
+
+    test('rounds fractional coordinates', async () => {
+      const { toSourceRectangle } = await load();
+
+      const image = new FakeCropperImage([1, 0, 0, 1, 0, 0]);
+
+      expect(toSourceRectangle({ x: 0.3, y: 0.6, width: 100.4, height: 100.6 }, image)).toEqual({
+        x: 0,
+        y: 1,
+        width: 100,
+        height: 101,
+      });
+    });
+
+    test('clips a selection that extends past the image', async () => {
+      const { toSourceRectangle } = await load();
+      const image = new FakeCropperImage([1, 0, 0, 1, 0, 0]);
+
+      expect(toSourceRectangle({ x: -100, y: -50, width: 300, height: 200 }, image), 'Top-left overflow.').toEqual({
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 150,
+      });
+      expect(toSourceRectangle({ x: 1100, y: 700, width: 300, height: 200 }, image), 'Bottom-right overflow.').toEqual({
+        x: 1100,
+        y: 700,
+        width: 100,
+        height: 100,
+      });
+      expect(toSourceRectangle({ x: 1300, y: 900, width: 50, height: 50 }, image), 'Outside the image.').toEqual({
+        x: 1200,
+        y: 800,
+        width: 0,
+        height: 0,
+      });
+    });
+
+    test('maps a source rectangle back to canvas pixels', async () => {
+      const { toCanvasRectangle } = await load();
+
+      const image = new FakeCropperImage([0.25, 0, 0, 0.5, 10, 20]);
+
+      expect(toCanvasRectangle({ x: 300, y: 100, width: 600, height: 600 }, cropper.image)).toEqual({
+        x: 150,
+        y: 50,
+        width: 300,
+        height: 300,
+      });
+      expect(toCanvasRectangle({ x: 450, y: 200, width: 300, height: 200 }, image)).toEqual({
+        x: 572.5,
+        y: 320,
+        width: 75,
+        height: 100,
+      });
+    });
+  });
+
+  describe('dialog', () => {
+    test('renders the dialog structure and opens it modally', async () => {
+      const editor = await openEditor({ aspectRatios: ['free', '16:9'] });
+      const { apply, cancel, dialog, file, image, ratios, tools } = editor;
+      const [header, body, footer] = dialog.children;
+      const [toolbar, actions] = footer.children;
+      const group = dialog.querySelector(`.${CLASS}__ratios`);
+
+      expect(dialog.parentElement, 'Dialog must be appended to the body.').toBe(document.body);
+      expect(dialog.className, 'Dialog class.').toBe(CLASS);
+      expect(dialog.showModal, 'Dialog must open modally.').toHaveBeenCalledOnce();
+      expect(dialog.getAttribute('aria-labelledby'), 'Dialog label id.').toBe(`${CLASS}-title-1`);
+      expect(Array.from(dialog.children).map((child) => child.tagName), 'Sections.').toEqual([
+        'HEADER',
+        'DIV',
+        'FOOTER',
+      ]);
+      expect(header.className, 'Header class.').toBe(`${CLASS}__header`);
+      expect(header.firstChild.tagName, 'Title tag.').toBe('H2');
+      expect(header.firstChild.className, 'Title class.').toBe(`${CLASS}__title`);
+      expect(header.firstChild.id, 'Title id must label the dialog.').toBe(`${CLASS}-title-1`);
+      expect(header.firstChild.textContent, 'Default title.').toBe('Edit image');
+      expect(body.className, 'Body class.').toBe(`${CLASS}__body`);
+      expect(body.firstChild, 'Body must hold the image.').toBe(image);
+      expect(image.tagName, 'Image tag.').toBe('IMG');
+      expect(image.className, 'Image class.').toBe(`${CLASS}__image`);
+      expect(image.getAttribute('alt'), 'Image must be decorative.').toBe('');
+      expect(image.getAttribute('src'), 'Image must load the object URL.').toBe('blob:filepond');
+      expect(URL.createObjectURL, 'Object URL must wrap the file.').toHaveBeenCalledExactlyOnceWith(file);
+      expect(footer.className, 'Footer class.').toBe(`${CLASS}__footer`);
+      expect(toolbar.className, 'Toolbar class.').toBe(`${CLASS}__toolbar`);
+      expect(Array.from(toolbar.children), 'Toolbar order.').toEqual([...tools, group]);
+      expect(group.tagName, 'Ratios container tag.').toBe('DIV');
+      expect(Array.from(group.children), 'Ratio buttons.').toEqual(ratios);
+      expect(actions.className, 'Actions class.').toBe(`${CLASS}__actions`);
+      expect(Array.from(actions.children), 'Actions order.').toEqual([cancel, apply]);
+      expect(cancel.className, 'Cancel class.').toBe(`${CLASS}__button`);
+      expect(apply.className, 'Apply class.').toBe(`${CLASS}__button ${CLASS}__button--primary`);
+    });
+
+    test('numbers the title of each dialog', async () => {
+      const { module, controller } = await openEditor();
+
+      module.openCropDialog(new Blob(['image']), module.createSettings({}), null, controller.signal);
+
+      expect(Array.from(document.querySelectorAll('h2'), (title) => title.id)).toEqual([
+        `${CLASS}-title-1`,
+        `${CLASS}-title-2`,
+      ]);
+    });
+
+    test('renders default labels and presets', async () => {
+      const { apply, cancel, ratios, tools } = await openEditor();
+
       expect(cancel.textContent, 'Default cancel label.').toBe('Cancel');
       expect(apply.textContent, 'Default apply label.').toBe('Apply');
       expect(tools.map((tool) => tool.title), 'Default tool labels.').toEqual(['Zoom out', 'Zoom in', 'Reset']);
@@ -271,89 +425,19 @@ describe('filepond-cropper', () => {
       ]);
     });
 
-    test('merges custom labels over the defaults', async () => {
-      installCropper();
-
+    test('renders configured labels', async () => {
       const { apply, cancel, dialog, ratios } = await openEditor({
         aspectRatios: ['free'],
-        labels: { apply: 'Aplicar', free: 'Libre' },
+        labels: { apply: 'Aplicar', free: 'Libre', title: 'Recortar' },
       });
 
       expect(apply.textContent, 'Custom label must win.').toBe('Aplicar');
       expect(cancel.textContent, 'Missing labels keep defaults.').toBe('Cancel');
-      expect(dialog.querySelector(`.${CLASS}__title`).textContent, 'Default title.').toBe('Edit image');
+      expect(dialog.querySelector('h2').textContent, 'Custom title.').toBe('Recortar');
       expect(ratios[0].textContent, 'Free preset uses its label.').toBe('Libre');
     });
 
-    test('falls back to defaults for invalid settings', async () => {
-      const state = installCropper();
-      const { image, ratios } = await openEditor({ aspectRatios: 'free', labels: null, options: null });
-
-      expect(ratios.length, 'Invalid presets fall back to defaults.').toBe(5);
-      expect(ratios[0].textContent, 'Null labels fall back to defaults.').toBe('Free');
-
-      load(image);
-
-      expect(state.instances[0].options, 'Null options keep the template only.').toEqual({
-        template: expectedTemplate(),
-      });
-    });
-  });
-
-  describe('dialog', () => {
-    test('renders the dialog structure and opens it modally', async () => {
-      vi.spyOn(Date, 'now').mockReturnValue(123);
-      installCropper();
-
-      const blob = new Blob(['image']);
-      const adapter = await loadAdapter();
-
-      adapter.createEditor({ aspectRatios: ['free', '16:9'] }).open(blob);
-
-      const { apply, cancel, dialog, image, ratios, tools } = queryDialog();
-      const header = dialog.children[0];
-      const body = dialog.children[1];
-      const footer = dialog.children[2];
-      const toolbar = footer.children[0];
-      const actions = footer.children[1];
-
-      expect(dialog.parentElement, 'Dialog must be appended to the body.').toBe(document.body);
-      expect(dialog.className, 'Dialog class.').toBe(CLASS);
-      expect(HTMLDialogElement.prototype.showModal, 'Dialog must open modally.').toHaveBeenCalledOnce();
-      expect(dialog.getAttribute('aria-labelledby'), 'Dialog label id.').toBe(`${CLASS}-title-123`);
-      expect(Array.from(dialog.children).map((child) => child.tagName), 'Sections.').toEqual([
-        'HEADER',
-        'DIV',
-        'FOOTER',
-      ]);
-      expect(header.className, 'Header class.').toBe(`${CLASS}__header`);
-      expect(header.firstChild.tagName, 'Title tag.').toBe('H2');
-      expect(header.firstChild.className, 'Title class.').toBe(`${CLASS}__title`);
-      expect(header.firstChild.id, 'Title id must label the dialog.').toBe(`${CLASS}-title-123`);
-      expect(body.className, 'Body class.').toBe(`${CLASS}__body`);
-      expect(body.firstChild, 'Body must hold the image.').toBe(image);
-      expect(image.tagName, 'Image tag.').toBe('IMG');
-      expect(image.alt, 'Image must be decorative.').toBe('');
-      expect(image.hasAttribute('alt'), 'Image must carry an `alt` attribute.').toBe(true);
-      expect(image.getAttribute('src'), 'Image must load the object URL.').toBe('blob:filepond');
-      expect(window.URL.createObjectURL, 'Object URL must wrap the file.').toHaveBeenCalledExactlyOnceWith(blob);
-      expect(footer.className, 'Footer class.').toBe(`${CLASS}__footer`);
-      expect(toolbar.className, 'Toolbar class.').toBe(`${CLASS}__toolbar`);
-      expect(Array.from(toolbar.children), 'Toolbar order.').toEqual([
-        ...tools,
-        dialog.querySelector(`.${CLASS}__ratios`),
-      ]);
-      expect(dialog.querySelector(`.${CLASS}__ratios`).tagName, 'Ratios container tag.').toBe('DIV');
-      expect(Array.from(dialog.querySelector(`.${CLASS}__ratios`).children), 'Ratio buttons.').toEqual(ratios);
-      expect(actions.className, 'Actions class.').toBe(`${CLASS}__actions`);
-      expect(Array.from(actions.children), 'Actions order.').toEqual([cancel, apply]);
-      expect(cancel.className, 'Cancel class.').toBe(`${CLASS}__button`);
-      expect(apply.className, 'Apply class.').toBe(`${CLASS}__button ${CLASS}__button--primary`);
-    });
-
     test('renders icon tools with accessible labels', async () => {
-      installCropper();
-
       const { tools } = await openEditor({ labels: { reset: 'R', zoomIn: 'In', zoomOut: 'Out' } });
 
       expect(
@@ -366,8 +450,6 @@ describe('filepond-cropper', () => {
     });
 
     test('renders text buttons without icon attributes', async () => {
-      installCropper();
-
       const { apply, cancel, ratios } = await openEditor({ aspectRatios: ['1:1'] });
 
       [apply, cancel, ratios[0]].forEach((button) => {
@@ -377,12 +459,9 @@ describe('filepond-cropper', () => {
         expect(button.children.length, 'Text buttons have no icon.').toBe(0);
       });
       expect(ratios[0].className, 'Ratio class.').toBe(`${CLASS}__ratio`);
-      expect(ratios[0].getAttribute('aria-pressed'), 'Ratios start unpressed.').toBe('false');
     });
 
     test('omits the ratios group without presets', async () => {
-      installCropper();
-
       const { dialog, tools } = await openEditor({ aspectRatios: [] });
 
       expect(dialog.querySelector(`.${CLASS}__ratios`), 'No preset group.').toBeNull();
@@ -390,131 +469,71 @@ describe('filepond-cropper', () => {
     });
 
     test('labels presets that do not parse as free', async () => {
-      installCropper();
-
       const { ratios } = await openEditor({ aspectRatios: ['abc', 1.5] });
 
       expect(ratios.map((ratio) => ratio.textContent), 'Preset labels.').toEqual(['Free', '1.5']);
     });
   });
 
-  describe('Cropper.js resolution', () => {
-    test('constructs the UMD namespace constructor on image load', async () => {
-      const state = installCropper();
+  describe('Cropper.js', () => {
+    test('constructs the cropper once the image loads', async () => {
       const { image } = await openEditor({ aspectRatios: [], options: { background: false } });
 
-      expect(state.instances.length, 'Cropper must wait for the image.').toBe(0);
+      expect(cropper.instances.length, 'Cropper must wait for the image.').toBe(0);
 
-      load(image);
+      loadImage(image);
+      loadImage(image);
 
-      expect(state.instances.length, 'Cropper must be constructed once.').toBe(1);
-      expect(state.instances[0].element, 'Cropper must target the image.').toBe(image);
-      expect(state.instances[0].options, 'Options must extend the template.').toEqual({
+      expect(cropper.instances.length, 'Load must be handled once.').toBe(1);
+      expect(cropper.instances[0].element, 'Cropper must target the image.').toBe(image);
+      expect(cropper.instances[0].options, 'Options must extend the template.').toEqual({
         background: false,
         template: expectedTemplate(),
       });
     });
 
-    test('constructs a direct global constructor', async () => {
-      const state = installCropper({ umd: false });
-      const { image } = await openEditor({ aspectRatios: [] });
-
-      load(image);
-
-      expect(state.instances.length, 'Direct constructor must be used.').toBe(1);
-    });
-
     test('lets Cropper.js options override the template', async () => {
-      const state = installCropper();
       const { image } = await openEditor({ options: { template: '<custom>' } });
 
-      load(image);
+      loadImage(image);
 
-      expect(state.instances[0].options.template, 'Custom template must win.').toBe('<custom>');
+      expect(cropper.instances[0].options.template, 'Custom template must win.').toBe('<custom>');
     });
 
-    test('constructs the cropper only once per image', async () => {
-      const state = installCropper();
-      const { image } = await openEditor();
+    test('skips the ready hook when Cropper.js exposes no image', async () => {
+      cropper.image = null;
 
-      load(image);
-      load(image);
+      const { image } = await openEditor({}, { rect: { x: 0, y: 0, width: 10, height: 10 }, aspectRatio: null });
 
-      expect(state.instances.length, 'Load must be handled once.').toBe(1);
-    });
-
-    test.each([
-      ['an object without constructor', {}],
-      ['`null`', null],
-      ['`undefined`', undefined],
-      ['a non-function member', { Cropper: {} }],
-    ])('cancels when Cropper.js is %s', async (_label, library) => {
-      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-      window.Cropper = library;
-
-      const { editor, dialog } = await openEditor();
-
-      expect(error, 'Missing library must be reported.').toHaveBeenCalledExactlyOnceWith(
-        'yii2FilePond: Cropper.js is not loaded; the image editor cannot open.',
-      );
-      expect(editor.oncancel, 'Editing must be cancelled.').toHaveBeenCalledOnce();
-      expect(editor.onclose, 'Cancellation must complete the Image Edit close protocol.').toHaveBeenCalledOnce();
-      expect(dialog, 'No dialog must be rendered.').toBeNull();
-      expect(window.URL.createObjectURL, 'No object URL must be created.').not.toHaveBeenCalled();
-    });
-
-    test('tolerates a missing cancel callback when Cropper.js is absent', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-
-      const adapter = await loadAdapter();
-
-      expect(() => adapter.createEditor().open(new Blob(['image']))).not.toThrow();
-      expect(queryDialog().dialog, 'No dialog must be rendered.').toBeNull();
+      expect(() => loadImage(image)).not.toThrow();
     });
   });
 
   describe('aspect ratio presets', () => {
     test('uses the configured aspect ratio in the template and active preset', async () => {
-      const state = installCropper();
       const { image, ratios } = await openEditor({ aspectRatio: '16:9', aspectRatios: ['free', '16:9'] });
 
-      expect(pressed(ratios), 'Nothing is active before load.').toEqual([
-        ['Free', false, 'false'],
-        ['16:9', false, 'false'],
-      ]);
-
-      load(image);
-
-      expect(state.instances[0].options.template, 'Template ratio.').toBe(expectedTemplate(16 / 9));
-      expect(pressed(ratios), 'Configured preset is active.').toEqual([
+      expect(pressed(ratios), 'Configured preset is active before load.').toEqual([
         ['Free', false, 'false'],
         ['16:9', true, 'true'],
       ]);
+
+      loadImage(image);
+
+      expect(cropper.instances[0].options.template, 'Template ratio.').toBe(expectedTemplate(16 / 9));
     });
 
-    test('falls back to the editor aspect ratio', async () => {
-      const state = installCropper();
-      const adapter = await loadAdapter();
-      const editor = adapter.createEditor({ aspectRatios: ['4:3'] });
+    test('activates the free preset by default', async () => {
+      const { ratios } = await openEditor({ aspectRatios: ['free', '1:1'] });
 
-      editor.cropAspectRatio = '4:3';
-      editor.open(new Blob(['image']));
-
-      const { image, ratios } = queryDialog();
-
-      load(image);
-
-      expect(state.instances[0].options.template, 'Editor ratio.').toBe(expectedTemplate(4 / 3));
-      expect(pressed(ratios), 'Editor preset is active.').toEqual([['4:3', true, 'true']]);
+      expect(pressed(ratios)).toEqual([
+        ['Free', true, 'true'],
+        ['1:1', false, 'false'],
+      ]);
     });
 
     test('activates no preset when the initial ratio is not listed', async () => {
-      installCropper();
-
-      const { image, ratios } = await openEditor({ aspectRatio: '2:1', aspectRatios: ['free', '1:1'] });
-
-      load(image);
+      const { ratios } = await openEditor({ aspectRatio: '2:1', aspectRatios: ['free', '1:1'] });
 
       expect(pressed(ratios), 'No preset matches.').toEqual([
         ['Free', false, 'false'],
@@ -523,15 +542,14 @@ describe('filepond-cropper', () => {
     });
 
     test('applies a fixed preset to the selection', async () => {
-      const state = installCropper();
       const { image, ratios } = await openEditor({ aspectRatios: ['free', '16:9'] });
 
-      load(image);
+      loadImage(image);
       ratios[1].click();
 
-      expect(state.selection.aspectRatio, 'Selection ratio.').toBe(16 / 9);
-      expect(state.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 168.75, 16 / 9, true);
-      expect(state.selection.$center, 'Selection must be centered.').toHaveBeenCalledOnce();
+      expect(cropper.selection.aspectRatio, 'Selection ratio.').toBe(16 / 9);
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 168.75, 16 / 9, true);
+      expect(cropper.selection.$center, 'Selection must be centered.').toHaveBeenCalledOnce();
       expect(pressed(ratios), 'Clicked preset is active.').toEqual([
         ['Free', false, 'false'],
         ['16:9', true, 'true'],
@@ -539,497 +557,301 @@ describe('filepond-cropper', () => {
     });
 
     test('shrinks a preset that would overflow the canvas', async () => {
-      const state = installCropper();
       const { image, ratios } = await openEditor({ aspectRatios: ['1:2'] });
 
-      load(image);
+      loadImage(image);
       ratios[0].click();
 
-      expect(state.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 160, 320, 0.5, true);
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 160, 320, 0.5, true);
     });
 
     test('keeps a preset that exactly fills the canvas height', async () => {
-      const state = installCropper({ selection: new FakeSelection({ parentHeight: 300 }) });
+      cropper.selection = new FakeSelection({ parentHeight: 300 });
+
       const { image, ratios } = await openEditor({ aspectRatios: ['1:1'] });
 
-      load(image);
+      loadImage(image);
       ratios[0].click();
 
-      expect(state.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 300, 1, true);
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 300, 1, true);
     });
 
     test('skips the overflow check for a detached selection', async () => {
-      const state = installCropper({ selection: new FakeSelection({ parentHeight: null }) });
+      cropper.selection = new FakeSelection({ parentHeight: null });
+
       const { image, ratios } = await openEditor({ aspectRatios: ['1:2'] });
 
-      load(image);
+      loadImage(image);
       ratios[0].click();
 
-      expect(state.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 600, 0.5, true);
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 600, 0.5, true);
     });
 
     test('releases the ratio for a free preset', async () => {
-      const state = installCropper();
       const { image, ratios } = await openEditor({ aspectRatio: '1:1', aspectRatios: ['free', '1:1'] });
 
-      load(image);
+      loadImage(image);
       ratios[0].click();
 
-      expect(state.selection.aspectRatio, 'Free selection ratio.').toBeNaN();
-      expect(state.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 300, NaN, true);
-      expect(pressed(ratios), 'Free preset is active.').toEqual([
+      expect(cropper.selection.aspectRatio, 'Free selection ratio.').toBeNaN();
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 300, NaN, true);
+      expect(pressed(ratios)).toEqual([
         ['Free', true, 'true'],
         ['1:1', false, 'false'],
       ]);
     });
 
     test('remembers a preset chosen before the image loads', async () => {
-      const state = installCropper();
-      const { image, ratios } = await openEditor({ aspectRatios: ['free', '3:2'] });
+      const { image, ratios } = await openEditor({ aspectRatios: ['free', '4:3'] });
 
       ratios[1].click();
 
-      expect(state.selection.$change, 'No selection exists yet.').not.toHaveBeenCalled();
-      expect(pressed(ratios), 'Clicked preset is active.').toEqual([
-        ['Free', false, 'false'],
-        ['3:2', true, 'true'],
-      ]);
+      expect(cropper.selection.$change, 'No selection exists yet.').not.toHaveBeenCalled();
 
-      load(image);
+      loadImage(image);
 
-      expect(state.instances[0].options.template, 'Template uses the chosen ratio.').toBe(
-        expectedTemplate(1.5),
-      );
+      expect(cropper.instances[0].options.template, 'Template uses the chosen preset.').toBe(expectedTemplate(4 / 3));
     });
 
     test('ignores presets when Cropper.js exposes no selection', async () => {
-      installCropper({ selection: null });
+      cropper.selection = null;
 
       const { image, ratios } = await openEditor({ aspectRatios: ['1:1'] });
 
-      load(image);
+      loadImage(image);
 
-      expect(() => ratios[0].click(), 'Missing selection must be ignored.').not.toThrow();
+      expect(() => ratios[0].click()).not.toThrow();
+      expect(pressed(ratios)).toEqual([['1:1', true, 'true']]);
     });
   });
 
-  describe('tools', () => {
+  describe('zoom', () => {
     test('zooms the image in and out', async () => {
-      const state = installCropper();
       const { image, tools } = await openEditor();
 
-      load(image);
+      loadImage(image);
+      tools[0].click();
+      tools[1].click();
+      tools[1].click();
+
+      expect(cropper.image.$zoom.mock.calls).toEqual([[-0.1], [0.1], [0.1]]);
+    });
+
+    test('ignores zoom before the cropper exists', async () => {
+      const { tools } = await openEditor();
+
       tools[0].click();
       tools[1].click();
 
-      expect(state.image.$zoom.mock.calls, 'Zoom steps.').toEqual([[-0.1], [0.1]]);
+      expect(cropper.image.$zoom).not.toHaveBeenCalled();
     });
 
-    test('ignores tools before the cropper exists', async () => {
-      const state = installCropper();
-      const { tools } = await openEditor();
+    test('ignores zoom when Cropper.js exposes no image', async () => {
+      cropper.image = null;
 
-      tools.forEach((tool) => tool.click());
-
-      expect(state.image.$zoom, 'Zoom must wait for the cropper.').not.toHaveBeenCalled();
-      expect(state.image.$resetTransform, 'Reset must wait for the cropper.').not.toHaveBeenCalled();
-    });
-
-    test('ignores tools when Cropper.js exposes no image', async () => {
-      const state = installCropper({ image: null });
       const { image, tools } = await openEditor();
 
-      load(image);
-      tools.forEach((tool) => tool.click());
+      loadImage(image);
 
-      expect(state.selection.$reset, 'Reset needs the image.').not.toHaveBeenCalled();
-    });
-
-    test('ignores reset when Cropper.js exposes no selection', async () => {
-      const state = installCropper({ selection: null });
-      const { image, tools } = await openEditor();
-
-      load(image);
-      tools[2].click();
-
-      expect(state.image.$resetTransform, 'Reset needs the selection.').not.toHaveBeenCalled();
-    });
-
-    test('resets the transform, selection, and initial preset', async () => {
-      const state = installCropper();
-      const { image, ratios, tools } = await openEditor({ aspectRatio: '16:9', aspectRatios: ['free', '16:9'] });
-
-      load(image);
-      ratios[0].click();
-      state.selection.$change.mockClear();
-      state.selection.$center.mockClear();
-      tools[2].click();
-
-      expect(state.image.$resetTransform, 'Transform must be reset.').toHaveBeenCalledOnce();
-      expect(state.image.$center, 'Image must be contained.').toHaveBeenCalledExactlyOnceWith('contain');
-      expect(state.selection.$reset, 'Selection must be reset.').toHaveBeenCalledOnce();
-      expect(state.selection.$center, 'Selection must be centered after reset and ratio.').toHaveBeenCalledTimes(
-        2,
-      );
-      expect(state.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 168.75, 16 / 9, true);
-      expect(pressed(ratios), 'Initial preset is active again.').toEqual([
-        ['Free', false, 'false'],
-        ['16:9', true, 'true'],
-      ]);
-    });
-
-    test('clears the active preset when the initial ratio is not listed', async () => {
-      installCropper();
-
-      const { image, ratios, tools } = await openEditor({ aspectRatio: '2:1', aspectRatios: ['1:1'] });
-
-      load(image);
-      ratios[0].click();
-      tools[2].click();
-
-      expect(pressed(ratios), 'No preset matches the initial ratio.').toEqual([['1:1', false, 'false']]);
+      expect(() => tools[1].click()).not.toThrow();
     });
   });
 
-  describe('selection restore', () => {
+  describe('restore', () => {
     test('restores a previous crop rectangle and ratio', async () => {
-      const state = installCropper();
-      const crop = { rect: { x: 300, y: 100, width: 600, height: 600 }, selectionRatio: 1 };
-      const { image, ratios } = await openEditor({ aspectRatios: ['free', '1:1'] }, { crop });
+      const { image, ratios } = await openEditor(
+        { aspectRatio: '1:1', aspectRatios: ['free', '1:1', '16:9'] },
+        { rect: { x: 300, y: 100, width: 600, height: 336 }, aspectRatio: 16 / 9 },
+      );
 
-      load(image);
+      expect(pressed(ratios).map(([, active]) => active), 'Stored preset is active.').toEqual([false, false, true]);
 
-      expect(state.instances[0].options.template, 'Template uses the stored ratio.').toBe(expectedTemplate(1));
-      expect(state.selection.$change, 'Restore waits for the image.').not.toHaveBeenCalled();
+      loadImage(image);
 
-      state.image.ready();
+      expect(cropper.instances[0].options.template, 'Template uses the stored preset.').toBe(expectedTemplate(16 / 9));
+      expect(cropper.selection.$change, 'Restore waits for the image.').not.toHaveBeenCalled();
 
-      expect(state.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 300, 1, true);
-      expect(pressed(ratios), 'Stored preset is active.').toEqual([
-        ['Free', false, 'false'],
-        ['1:1', true, 'true'],
-      ]);
+      cropper.image.ready();
+
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 168, 16 / 9, true);
     });
 
     test('restores a free stored ratio over the configured one', async () => {
-      const state = installCropper();
-      const crop = { rect: { x: 300, y: 100, width: 600, height: 600 }, selectionRatio: null };
-      const { image, ratios } = await openEditor({ aspectRatio: '1:1', aspectRatios: ['free', '1:1'] }, { crop });
+      const { image } = await openEditor(
+        { aspectRatio: '1:1' },
+        { rect: { x: 300, y: 100, width: 600, height: 600 }, aspectRatio: null },
+      );
 
-      load(image);
-      state.image.ready();
+      loadImage(image);
+      cropper.image.ready();
 
-      expect(state.instances[0].options.template, 'Template has no ratio.').toBe(expectedTemplate());
-      expect(state.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 300, NaN, true);
-      expect(pressed(ratios)[0], 'Free preset is active.').toEqual(['Free', true, 'true']);
+      expect(cropper.instances[0].options.template).toBe(expectedTemplate());
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 300, NaN, true);
     });
 
-    test('keeps the configured ratio for a crop without a stored preset', async () => {
-      const state = installCropper();
-      const crop = { rect: { x: 300, y: 100, width: 600, height: 300 } };
-      const { image } = await openEditor({ aspectRatio: '2:1' }, { crop });
+    test('skips the restore without a previous rectangle', async () => {
+      const { image } = await openEditor({ aspectRatio: '1:1' }, { aspectRatio: 1 });
 
-      load(image);
-      state.image.ready();
+      loadImage(image);
+      cropper.image.ready();
 
-      expect(state.instances[0].options.template, 'Configured ratio.').toBe(expectedTemplate(2));
-      expect(state.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 150, 2, true);
-    });
-
-    test.each([
-      ['no instructions', undefined],
-      ['instructions without crop', {}],
-      ['a crop without rectangle', { crop: { center: { x: 0.5, y: 0.5 } } }],
-    ])('leaves the default selection for %s', async (_label, instructions) => {
-      const state = installCropper();
-      const { image } = await openEditor({}, instructions);
-
-      load(image);
-      state.image.ready();
-
-      expect(state.selection.$change, 'Default selection is kept.').not.toHaveBeenCalled();
+      expect(cropper.selection.$change).not.toHaveBeenCalled();
     });
 
     test('skips the restore when Cropper.js exposes no selection', async () => {
-      const state = installCropper({ selection: null });
-      const crop = { rect: { x: 300, y: 100, width: 600, height: 600 } };
-      const { image } = await openEditor({}, { crop });
+      cropper.selection = null;
 
-      load(image);
+      const { image } = await openEditor({}, { rect: { x: 0, y: 0, width: 10, height: 10 }, aspectRatio: null });
 
-      expect(() => state.image.ready(), 'Missing selection must be ignored.').not.toThrow();
-    });
+      loadImage(image);
 
-    test('skips the ready hook when Cropper.js exposes no image', async () => {
-      const state = installCropper({ image: null });
-      const { image } = await openEditor({}, { crop: { rect: { x: 0, y: 0, width: 1, height: 1 } } });
-
-      expect(() => load(image), 'Missing image must be ignored.').not.toThrow();
-      expect(state.selection.$change, 'Nothing to restore against.').not.toHaveBeenCalled();
+      expect(() => cropper.image.ready()).not.toThrow();
     });
   });
 
-  describe('confirm', () => {
-    test('confirms crop metadata in source pixels and closes', async () => {
-      const state = installCropper();
-      const { apply, dialog, editor, image, ratios } = await openEditor({ aspectRatios: ['free', '1:1'] });
+  describe('closing', () => {
+    test('applies the crop in source pixels and closes', async () => {
+      const { apply, dialog, image, outcome, ratios } = await openEditor({ aspectRatios: ['free', '1:1'] });
 
-      load(image);
+      loadImage(image);
       ratios[1].click();
       apply.click();
+      await flush();
 
-      expect(editor.onconfirm).toHaveBeenCalledExactlyOnceWith({
-        data: {
-          crop: {
-            aspectRatio: 1,
-            center: { x: 0.5, y: 0.5 },
-            flip: { horizontal: false, vertical: false },
-            rect: { x: 300, y: 100, width: 600, height: 600 },
-            rotation: 0,
-            scaleToFit: false,
-            selectionRatio: 1,
-            zoom: 800 / 600,
-          },
-        },
-      });
-      expect(state.instances[0].destroy, 'Cropper must be destroyed.').toHaveBeenCalledOnce();
-      expect(editor.oncancel, 'Confirm is not a cancel.').not.toHaveBeenCalled();
-      expect(editor.onclose, 'Editor must close.').toHaveBeenCalledOnce();
+      expect(outcome.value).toEqual({ rect: { x: 300, y: 100, width: 600, height: 600 }, aspectRatio: 1 });
+      expect(cropper.instances[0].destroy, 'Cropper must be destroyed.').toHaveBeenCalledOnce();
+      expect(URL.revokeObjectURL, 'Object URL must be released.').toHaveBeenCalledExactlyOnceWith('blob:filepond');
+      expect(dialog.close, 'Dialog must be closed.').toHaveBeenCalledOnce();
       expect(dialog.isConnected, 'Dialog must be removed.').toBe(false);
     });
 
-    test('zooms relative to the widest fitting rectangle', async () => {
-      installCropper({ selection: new FakeSelection({ x: 0, y: 0, width: 300, height: 50 }) });
+    test('applies a free crop', async () => {
+      const { apply, image, outcome } = await openEditor({ aspectRatios: [] });
 
-      const { apply, editor, image } = await openEditor();
-
-      load(image);
+      loadImage(image);
       apply.click();
+      await flush();
 
-      expect(editor.onconfirm.mock.calls[0][0].data.crop).toMatchObject({
-        aspectRatio: 100 / 600,
-        center: { x: 0.25, y: 0.0625 },
-        rect: { x: 0, y: 0, width: 600, height: 100 },
-        selectionRatio: null,
-        zoom: 2,
-      });
-    });
-
-    test('zooms relative to the tallest fitting rectangle', async () => {
-      installCropper({ selection: new FakeSelection({ x: 150, y: 50, width: 200, height: 300 }) });
-
-      const { apply, editor, image } = await openEditor();
-
-      load(image);
-      apply.click();
-
-      expect(editor.onconfirm.mock.calls[0][0].data.crop).toMatchObject({
-        aspectRatio: 1.5,
-        rect: { x: 300, y: 100, width: 400, height: 600 },
-        zoom: 800 / 1.5 / 400,
-      });
-    });
-
-    test('rounds fractional source coordinates', async () => {
-      installCropper({ selection: new FakeSelection({ x: 150.3, y: 50.2, width: 300.4, height: 299.6 }) });
-
-      const { apply, editor, image } = await openEditor();
-
-      load(image);
-      apply.click();
-
-      expect(editor.onconfirm.mock.calls[0][0].data.crop.rect, 'Rounded rectangle.').toEqual({
-        x: 301,
-        y: 100,
-        width: 601,
-        height: 599,
-      });
-    });
-
-    test('accounts for zoom and translation in the transform', async () => {
-      installCropper({
-        image: new FakeCropperImage([2, 0, 0, 2, 100, 50]),
-        selection: new FakeSelection({ x: 0, y: 0, width: 200, height: 100 }),
-      });
-
-      const { apply, editor, image } = await openEditor();
-
-      load(image);
-      apply.click();
-
-      expect(editor.onconfirm.mock.calls[0][0].data.crop.rect, 'Inverse transform.').toEqual({
-        x: 250,
-        y: 175,
-        width: 100,
-        height: 50,
-      });
-    });
-
-    test('clips a selection that extends past the image', async () => {
-      installCropper({ selection: new FakeSelection({ x: -50, y: -50, width: 800, height: 600 }) });
-
-      const { apply, editor, image } = await openEditor();
-
-      load(image);
-      apply.click();
-
-      expect(editor.onconfirm.mock.calls[0][0].data.crop.rect, 'Overlapping area only.').toEqual({
-        x: 0,
-        y: 0,
-        width: 1200,
-        height: 800,
-      });
+      expect(outcome.value).toEqual({ rect: { x: 300, y: 100, width: 600, height: 600 }, aspectRatio: null });
     });
 
     test.each([
-      ['left', { x: -400, y: 50, width: 100, height: 100 }],
-      ['above', { x: 150, y: -400, width: 100, height: 100 }],
-    ])('keeps the dialog open for a selection %s the image', async (_label, rectangle) => {
-      const state = installCropper({ selection: new FakeSelection(rectangle) });
-      const { apply, dialog, editor, image } = await openEditor();
+      ['width', { width: 0 }],
+      ['height', { height: 0 }],
+    ])('keeps the dialog open for a selection without %s', async (_label, size) => {
+      cropper.selection = new FakeSelection(size);
 
-      load(image);
+      const { apply, dialog, image, outcome } = await openEditor();
+
+      loadImage(image);
       apply.click();
+      await flush();
 
-      expect(editor.onconfirm, 'Empty crop must not confirm.').not.toHaveBeenCalled();
-      expect(state.instances[0].destroy, 'Cropper must stay alive.').not.toHaveBeenCalled();
+      expect(outcome.settled, 'Nothing must be applied.').toBe(false);
       expect(dialog.isConnected, 'Dialog must stay open.').toBe(true);
     });
 
-    test('ignores confirm before the cropper exists', async () => {
-      installCropper();
-
-      const { apply, dialog, editor } = await openEditor();
+    test('ignores apply before the cropper exists', async () => {
+      const { apply, dialog, outcome } = await openEditor();
 
       apply.click();
+      await flush();
 
-      expect(editor.onconfirm, 'Nothing to confirm yet.').not.toHaveBeenCalled();
-      expect(dialog.isConnected, 'Dialog must stay open.').toBe(true);
+      expect(outcome.settled).toBe(false);
+      expect(dialog.isConnected).toBe(true);
     });
 
     test.each([
-      ['image', { image: null }],
-      ['selection', { selection: null }],
-    ])('ignores confirm when Cropper.js exposes no %s', async (_label, parts) => {
-      installCropper(parts);
+      ['no image', 'image'],
+      ['no selection', 'selection'],
+    ])('ignores apply when Cropper.js exposes %s', async (_label, key) => {
+      cropper[key] = null;
 
-      const { apply, dialog, editor, image } = await openEditor();
+      const { apply, image, outcome } = await openEditor();
 
-      load(image);
+      loadImage(image);
       apply.click();
+      await flush();
 
-      expect(editor.onconfirm, 'Nothing to confirm.').not.toHaveBeenCalled();
-      expect(dialog.isConnected, 'Dialog must stay open.').toBe(true);
+      expect(outcome.settled).toBe(false);
     });
 
-    test('closes without callbacks', async () => {
-      installCropper();
-
-      const adapter = await loadAdapter();
-
-      adapter.createEditor().open(new Blob(['image']));
-
-      const { apply, dialog, image } = queryDialog();
-
-      load(image);
-      apply.click();
-
-      expect(dialog.isConnected, 'Dialog must be removed.').toBe(false);
-    });
-  });
-
-  describe('cancel and close', () => {
-    test('cancels from the cancel button', async () => {
-      const state = installCropper();
-      const { cancel, dialog, editor, image } = await openEditor();
-
-      load(image);
-      cancel.click();
-
-      expect(editor.oncancel, 'Cancel callback.').toHaveBeenCalledOnce();
-      expect(editor.onclose, 'Close callback.').toHaveBeenCalledOnce();
-      expect(editor.onconfirm, 'Cancel is not a confirm.').not.toHaveBeenCalled();
-      expect(state.instances[0].destroy, 'Cropper must be destroyed.').toHaveBeenCalledOnce();
-      expect(window.URL.revokeObjectURL, 'Object URL must be released.').toHaveBeenCalledExactlyOnceWith(
-        'blob:filepond',
+    test('clears the crop with reset', async () => {
+      const { dialog, image, outcome, tools } = await openEditor(
+        {},
+        { rect: { x: 0, y: 0, width: 10, height: 10 }, aspectRatio: null },
       );
-      expect(HTMLDialogElement.prototype.close, 'Dialog must be closed.').toHaveBeenCalledOnce();
-      expect(dialog.isConnected, 'Dialog must be removed.').toBe(false);
+
+      loadImage(image);
+      tools[2].click();
+      await flush();
+
+      expect(outcome).toEqual({ settled: true, value: null });
+      expect(dialog.isConnected).toBe(false);
+    });
+
+    test('cancels from the cancel button', async () => {
+      const { cancel, dialog, outcome } = await openEditor();
+
+      cancel.click();
+      await flush();
+
+      expect(outcome).toEqual({ settled: true, value: undefined });
+      expect(dialog.isConnected).toBe(false);
+      expect(URL.revokeObjectURL).toHaveBeenCalledOnce();
     });
 
     test('cancels from the dialog cancel event', async () => {
-      installCropper();
-
-      const { dialog, editor } = await openEditor();
+      const { dialog, outcome } = await openEditor();
       const event = new Event('cancel', { cancelable: true });
 
       dialog.dispatchEvent(event);
+      await flush();
 
       expect(event.defaultPrevented, 'Native close must be prevented.').toBe(true);
-      expect(editor.oncancel, 'Cancel callback.').toHaveBeenCalledOnce();
-      expect(editor.onclose, 'Close callback.').toHaveBeenCalledOnce();
-      expect(dialog.isConnected, 'Dialog must be removed.').toBe(false);
+      expect(outcome).toEqual({ settled: true, value: undefined });
+      expect(dialog.isConnected).toBe(false);
     });
 
     test('cancels when the image fails to load', async () => {
-      const state = installCropper();
-      const { dialog, editor, image } = await openEditor();
+      const { dialog, image, outcome } = await openEditor();
 
       image.dispatchEvent(new Event('error'));
+      await flush();
 
-      expect(editor.oncancel, 'Cancel callback.').toHaveBeenCalledOnce();
-      expect(editor.onclose, 'Close callback.').toHaveBeenCalledOnce();
-      expect(dialog.isConnected, 'Dialog must be removed.').toBe(false);
-      expect(state.instances.length, 'Cropper must not be created.').toBe(0);
+      expect(outcome).toEqual({ settled: true, value: undefined });
+      expect(dialog.isConnected).toBe(false);
     });
 
-    test('handles the image error only once', async () => {
-      installCropper();
+    test('rejects with the abort reason', async () => {
+      const { controller, dialog, image, outcome } = await openEditor();
+      const reason = new Error('aborted');
 
-      const { editor, image } = await openEditor();
+      loadImage(image);
+      controller.abort(reason);
+      await flush();
 
+      expect(outcome).toEqual({ error: reason, settled: true });
+      expect(cropper.instances[0].destroy).toHaveBeenCalledOnce();
+      expect(dialog.isConnected).toBe(false);
+    });
+
+    test('stops listening once closed', async () => {
+      const { apply, cancel, controller, dialog, image, outcome, tools } = await openEditor();
+
+      cancel.click();
+      loadImage(image);
       image.dispatchEvent(new Event('error'));
-      image.dispatchEvent(new Event('error'));
+      tools[1].click();
+      apply.click();
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+      controller.abort();
+      await flush();
 
-      expect(editor.oncancel, 'Error must be handled once.').toHaveBeenCalledOnce();
-    });
-
-    test('closes only once', async () => {
-      installCropper();
-
-      const { cancel, editor } = await openEditor();
-
-      cancel.click();
-      cancel.click();
-
-      expect(editor.oncancel, 'Each cancel reports.').toHaveBeenCalledTimes(2);
-      expect(editor.onclose, 'Close must run once.').toHaveBeenCalledOnce();
-      expect(window.URL.revokeObjectURL, 'Object URL must be released once.').toHaveBeenCalledOnce();
-    });
-
-    test('skips closing a dialog that is no longer open', async () => {
-      installCropper();
-
-      const { cancel, dialog } = await openEditor();
-
-      dialog.removeAttribute('open');
-      cancel.click();
-
-      expect(HTMLDialogElement.prototype.close, 'Closed dialog must not close again.').not.toHaveBeenCalled();
-      expect(dialog.isConnected, 'Dialog must be removed.').toBe(false);
-    });
-
-    test('cancels without callbacks', async () => {
-      installCropper();
-
-      const adapter = await loadAdapter();
-
-      adapter.createEditor().open(new Blob(['image']));
-
-      const { cancel, dialog } = queryDialog();
-
-      expect(() => cancel.click(), 'Missing callbacks must be ignored.').not.toThrow();
-      expect(dialog.isConnected, 'Dialog must be removed.').toBe(false);
+      expect(outcome).toEqual({ settled: true, value: undefined });
+      expect(cropper.instances.length, 'A late load must not construct Cropper.js.').toBe(0);
+      expect(URL.revokeObjectURL, 'Cleanup must run once.').toHaveBeenCalledOnce();
+      expect(dialog.close, 'Close must run once.').toHaveBeenCalledOnce();
     });
   });
 });

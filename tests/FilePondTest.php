@@ -4,128 +4,41 @@ declare(strict_types=1);
 
 namespace yii2\extensions\filepond\tests;
 
-use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\{DataProviderExternal, Group};
 use yii\base\InvalidConfigException;
 use yii\helpers\Json;
 use yii\web\{JsExpression, View};
-use yii2\extensions\filepond\asset\{CropperAsset, FilePondAsset, FilePondCropperAsset, FilePondWidgetAsset, Plugin};
-use yii2\extensions\filepond\asset\plugin\{
-    FileEncodeAsset,
-    FileValidateSizeAsset,
-    FileValidateTypeAsset,
-    ImageEditAsset,
-    ImageExifOrientationAsset,
-    ImagePreviewAsset,
-    PdfPreviewAsset,
-};
+use yii2\extensions\filepond\asset\FilePondAsset;
 use yii2\extensions\filepond\exception\Message;
 use yii2\extensions\filepond\FilePond;
-use yii2\extensions\filepond\tests\support\stub\TestForm;
+use yii2\extensions\filepond\tests\provider\FilePondProvider;
+use yii2\extensions\filepond\tests\support\stub\{ArrayMessageSource, TestForm};
 use yii2\extensions\filepond\tests\support\TestCase;
 
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function end;
+use function file_get_contents;
 use function implode;
 use function is_array;
 use function is_string;
 use function json_decode;
-use function preg_match;
-use function strpos;
+use function strlen;
 use function substr;
 
 /**
- * Unit tests for {@see FilePond} rendering, option assembly, plugin registration, and script generation.
+ * Unit tests for {@see FilePond} markup rendering, runtime configuration, and locale resolution.
+ *
+ * {@see FilePondProvider} for test case data providers.
  */
 #[Group('widget')]
 final class FilePondTest extends TestCase
 {
-    public function testAllowMultipleAppendsArraySuffixAndMultipleAttribute(): void
-    {
-        $this->mockWebApplication();
+    private const string LOCALE_PATH = __DIR__ . '/../src/i18n/locale';
+    private const string OPTION_KEYS_PATH = __DIR__ . '/support/extension-option-keys.json';
 
-        $html = FilePond::widget(['name' => 'documents', 'allowMultiple' => true, 'view' => $this->view()]);
-
-        self::assertStringContainsString(
-            'name="documents[]"',
-            $html,
-            'Name must receive the array suffix.',
-        );
-        self::assertStringContainsString(
-            'multiple',
-            $html,
-            'Input must carry the `multiple` attribute.',
-        );
-    }
-
-    public function testAssetsFollowEnabledPlugins(): void
-    {
-        $this->mockWebApplication();
-
-        $view = $this->view();
-
-        FilePond::widget(['name' => 'file', 'allowPdfPreview' => true, 'view' => $view]);
-
-        $bundles = array_keys($view->assetBundles);
-
-        self::assertContains(
-            FilePondAsset::class,
-            $bundles,
-            'Core bundle must be registered.',
-        );
-        self::assertContains(
-            FilePondWidgetAsset::class,
-            $bundles,
-            'Widget runtime bundle must be registered.',
-        );
-        self::assertContains(
-            FileEncodeAsset::class,
-            $bundles,
-            'Default File Encode bundle must be registered.',
-        );
-        self::assertContains(
-            FileValidateSizeAsset::class,
-            $bundles,
-            'Default size validation bundle expected.',
-        );
-        self::assertContains(
-            FileValidateTypeAsset::class,
-            $bundles,
-            'Default type validation bundle expected.',
-        );
-        self::assertContains(
-            ImageExifOrientationAsset::class,
-            $bundles,
-            'Default EXIF bundle expected.',
-        );
-        self::assertContains(
-            ImagePreviewAsset::class,
-            $bundles,
-            'Default preview bundle expected.',
-        );
-        self::assertContains(
-            PdfPreviewAsset::class,
-            $bundles,
-            'Enabled PDF preview bundle expected.',
-        );
-        self::assertNotContains(
-            ImageEditAsset::class,
-            $bundles,
-            'Disabled plugins must not register bundles.',
-        );
-        self::assertNotContains(
-            CropperAsset::class,
-            $bundles,
-            'Cropper.js must not load without image editing.',
-        );
-        self::assertNotContains(
-            FilePondCropperAsset::class,
-            $bundles,
-            'Editor adapter must not load without editing.',
-        );
-    }
-
-    public function testCdnAppliesToCoreWithoutPlugins(): void
+    public function testAcceptsDecimalAspectRatio(): void
     {
         $this->mockWebApplication();
 
@@ -134,143 +47,69 @@ final class FilePondTest extends TestCase
         FilePond::widget(
             [
                 'name' => 'file',
-                'allowFileEncode' => false,
-                'allowFileSizeValidation' => false,
-                'allowFileTypeValidation' => false,
-                'allowImageExifOrientation' => false,
-                'allowImagePreview' => false,
-                'cdn' => true,
+                'crop' => true,
+                'cropAspectRatio' => '1.5:1',
                 'view' => $view,
             ],
         );
 
-        $core = $view->assetBundles[FilePondAsset::class] ?? null;
+        $cropper = self::config($view)['cropper'] ?? null;
 
-        self::assertInstanceOf(
-            FilePondAsset::class,
-            $core,
-            'Core bundle must be registered without plugins.',
-        );
-        self::assertTrue(
-            $core->cdn,
-            'Core bundle must use the CDN without plugin dependencies.',
-        );
-    }
-
-    public function testCdnPropagatesToRegisteredBundles(): void
-    {
-        $this->mockWebApplication();
-
-        $view = $this->view();
-
-        FilePond::widget(['name' => 'file', 'allowImageEdit' => true, 'cdn' => true, 'view' => $view]);
-
-        $core = $view->assetBundles[FilePondAsset::class] ?? null;
-        $preview = $view->assetBundles[ImagePreviewAsset::class] ?? null;
-        $cropper = $view->assetBundles[CropperAsset::class] ?? null;
-
-        self::assertInstanceOf(
-            FilePondAsset::class,
-            $core,
-            'Core bundle must be registered.',
-        );
-        self::assertInstanceOf(
-            ImagePreviewAsset::class,
-            $preview,
-            'Preview bundle must be registered.',
-        );
-        self::assertInstanceOf(
-            CropperAsset::class,
+        self::assertIsArray(
             $cropper,
-            'Cropper.js bundle must be registered.',
+            'Cropper configuration must be an object.',
         );
-        self::assertTrue(
-            $core->cdn,
-            'Core bundle must use the CDN.',
-        );
-        self::assertTrue(
-            $preview->cdn,
-            'Plugin bundle must inherit the CDN mode.',
-        );
-        self::assertTrue(
-            $cropper->cdn,
-            'Cropper.js bundle must use the CDN.',
-        );
-        self::assertStringStartsWith(
-            'https://unpkg.com/filepond@',
-            self::url($core->js),
-            'Script must point to the CDN.',
+        self::assertSame(
+            '1.5:1',
+            $cropper['aspectRatio'] ?? null,
+            'Decimal ratio must be accepted.',
         );
     }
 
-    public function testConfigAllowMultipleControlsInputMarkup(): void
+    /**
+     * @param array<string, mixed> $config
+     */
+    #[DataProviderExternal(FilePondProvider::class, 'cropInputNames')]
+    public function testCropInputName(array $config, string $expected): void
     {
         $this->mockWebApplication();
 
-        $enabled = FilePond::widget(
-            ['name' => 'documents', 'config' => ['allowMultiple' => true], 'view' => $this->view()],
-        );
-        $disabled = FilePond::widget(
+        $html = FilePond::widget(
             [
-                'name' => 'documents',
-                'allowMultiple' => true,
-                'config' => ['allowMultiple' => false],
+                ...$config,
+                'crop' => true,
                 'view' => $this->view(),
             ],
         );
 
-        self::assertStringContainsString(
-            'name="documents[]"',
-            $enabled,
-            'Enabling through config must add the array suffix.',
-        );
-        self::assertStringContainsString(
-            'multiple',
-            $enabled,
-            'Enabling through config must add the `multiple` attribute.',
-        );
-        self::assertStringContainsString(
-            'name="documents"',
-            $disabled,
-            'Disabling through config must drop the array suffix.',
-        );
-        self::assertStringNotContainsString(
-            'multiple',
-            $disabled,
-            'Disabling through config must drop the `multiple` attribute.',
+        self::assertStringEndsWith(
+            "\n</file-pond>\n" . '<input id="w0-crop" name="' . $expected . '" type="hidden">',
+            $html,
+            'Hidden crop input must follow the host element.',
         );
     }
 
-    public function testConfigCanDisableImageEditAssets(): void
+    public function testCropInputNameDerivesFromModelAttribute(): void
     {
         $this->mockWebApplication();
 
-        $view = $this->view();
-
-        FilePond::widget(
-            ['name' => 'file', 'allowImageEdit' => true, 'config' => ['allowImageEdit' => false], 'view' => $view],
+        $html = FilePond::widget(
+            [
+                'model' => new TestForm(),
+                'attribute' => 'avatar',
+                'crop' => true,
+                'view' => $this->view(),
+            ],
         );
 
-        $bundles = array_keys($view->assetBundles);
-
-        self::assertStringNotContainsString(
-            'createEditor',
-            self::script($view),
-            'Editor must not be injected.',
-        );
-        self::assertNotContains(
-            CropperAsset::class,
-            $bundles,
-            'Cropper.js must not load.',
-        );
-        self::assertNotContains(
-            FilePondCropperAsset::class,
-            $bundles,
-            'Editor adapter must not load.',
+        self::assertStringEndsWith(
+            '<input id="testform-avatar-crop" name="TestForm[avatar_crop]" type="hidden">',
+            $html,
+            'Crop input must follow the model input name.',
         );
     }
 
-    public function testConfigImageEditLoadsCropperAssetsAndOptions(): void
+    public function testCropperMergesCustomOptions(): void
     {
         $this->mockWebApplication();
 
@@ -279,159 +118,8 @@ final class FilePondTest extends TestCase
         FilePond::widget(
             [
                 'name' => 'file',
-                'config' => ['allowImageEdit' => true, 'imageCropAspectRatio' => '16:9'],
-                'cropper' => ['aspectRatios' => ['16:9']],
-                'view' => $view,
-            ],
-        );
-
-        $script = self::script($view);
-
-        $bundles = array_keys($view->assetBundles);
-
-        self::assertStringContainsString(
-            'yii2FilePond.cropper.createEditor({"aspectRatio":"16:9","aspectRatios":["16:9"]',
-            $script,
-            'Editor must receive the effective ratio and the cropper presets.',
-        );
-        self::assertContains(
-            CropperAsset::class,
-            $bundles,
-            'Cropper.js bundle must be registered.',
-        );
-        self::assertContains(
-            FilePondCropperAsset::class,
-            $bundles,
-            'Editor adapter bundle must be registered.',
-        );
-    }
-
-    public function testConfigOverridesTypedPropertiesAndLabels(): void
-    {
-        $this->mockWebApplication();
-
-        $view = $this->view();
-
-        FilePond::widget(
-            [
-                'name' => 'file',
-                'maxFiles' => 2,
-                'config' => ['maxFiles' => 5, 'labelIdle' => 'Drop here', 'storeAsFile' => true],
-                'view' => $view,
-            ],
-        );
-
-        $options = self::decodeOptions($view);
-
-        self::assertSame(
-            5,
-            $options['maxFiles'] ?? null,
-            'Config value must win over the typed property.',
-        );
-        self::assertSame(
-            'Drop here',
-            $options['labelIdle'] ?? null,
-            'Config value must win over the localized label.',
-        );
-        self::assertTrue(
-            $options['storeAsFile'] ?? null,
-            'Arbitrary FilePond options must pass through.',
-        );
-    }
-
-    public function testConfigRequiredControlsInputAttribute(): void
-    {
-        $this->mockWebApplication();
-
-        $enabled = FilePond::widget(['name' => 'file', 'config' => ['required' => true], 'view' => $this->view()]);
-        $disabled = FilePond::widget(
-            ['name' => 'file', 'required' => true, 'config' => ['required' => false], 'view' => $this->view()],
-        );
-
-        self::assertStringContainsString(
-            ' required',
-            $enabled,
-            'Enabling through config must add the `required` attribute.',
-        );
-        self::assertStringNotContainsString(
-            ' required',
-            $disabled,
-            'Disabling through config must drop the `required` attribute.',
-        );
-    }
-
-    public function testConfigValidationFlagsControlLabels(): void
-    {
-        $this->mockWebApplication();
-
-        $view = $this->view();
-
-        FilePond::widget(
-            [
-                'name' => 'file',
-                'allowFileSizeValidation' => false,
-                'config' => ['allowFileSizeValidation' => true, 'allowFileTypeValidation' => false],
-                'view' => $view,
-            ],
-        );
-
-        $options = self::decodeOptions($view);
-
-        self::assertSame(
-            'Maximum file size is {filesize}',
-            $options['labelMaxFileSize'] ?? null,
-            'Size labels must follow the config flag.',
-        );
-        self::assertArrayNotHasKey(
-            'labelFileTypeNotAllowed',
-            $options,
-            'Type labels must follow the config flag.',
-        );
-    }
-
-    public function testCropperOptionsMatchDefaultsExactly(): void
-    {
-        $this->mockWebApplication();
-
-        $view = $this->view();
-
-        FilePond::widget(['name' => 'file', 'allowImageEdit' => true, 'imageCropAspectRatio' => '1:1', 'view' => $view]);
-
-        $expected = Json::htmlEncode(
-            [
-                'aspectRatio' => '1:1',
-                'aspectRatios' => ['free', '1:1', '16:9', '4:3', '3:2'],
-                'options' => [],
-                'labels' => [
-                    'apply' => 'Apply',
-                    'cancel' => 'Cancel',
-                    'free' => 'Free',
-                    'reset' => 'Reset',
-                    'title' => 'Edit image',
-                    'zoomIn' => 'Zoom in',
-                    'zoomOut' => 'Zoom out',
-                ],
-            ],
-        );
-
-        self::assertStringContainsString(
-            '"imageEditEditor":yii2FilePond.cropper.createEditor(' . $expected . ')',
-            self::script($view),
-            'Editor must receive the default presets and labels.',
-        );
-    }
-
-    public function testCropperOptionsMergeCustomLabelsAndAspectRatios(): void
-    {
-        $this->mockWebApplication();
-
-        $view = $this->view();
-
-        FilePond::widget(
-            [
-                'name' => 'file',
-                'allowImageEdit' => true,
-                'imageCropAspectRatio' => '4:3',
+                'crop' => true,
+                'cropAspectRatio' => '4:3',
                 'cropper' => [
                     'aspectRatios' => ['free', '4:3'],
                     'labels' => ['apply' => 'Crop'],
@@ -441,36 +129,40 @@ final class FilePondTest extends TestCase
             ],
         );
 
-        $script = self::script($view);
-
         self::assertStringContainsString(
-            '"aspectRatio":"4:3"',
-            $script,
-            'Crop aspect ratio must seed the editor.',
-        );
-        self::assertStringContainsString(
-            '"aspectRatios":["free","4:3"]',
-            $script,
-            'Custom presets must be kept.',
-        );
-        self::assertStringContainsString(
-            '"apply":"Crop"',
-            $script,
-            'Custom label must override the default.',
-        );
-        self::assertStringContainsString(
-            '"cancel":"Cancel"',
-            $script,
-            'Default labels must be preserved.',
-        );
-        self::assertStringContainsString(
-            '"container":"#editor"',
-            $script,
-            'Cropper.js options must pass through.',
+            '"cropper":{"aspectRatio":"4:3","aspectRatios":["free","4:3"],"labels":{"apply":"Crop","cancel":"Cancel",'
+            . '"free":"Free","reset":"Reset","title":"Edit image","zoomIn":"Zoom in","zoomOut":"Zoom out"},'
+            . '"options":{"container":"#editor"},"inputId":"w0-crop"}});',
+            self::script($view),
+            'Custom presets, labels, and options must be merged over the defaults.',
         );
     }
 
-    public function testFilesAndAcceptedFileTypesAreEmittedWhenProvided(): void
+    public function testCropperRendersDefaultsAndIgnoresNonArrayLabels(): void
+    {
+        $this->mockWebApplication();
+
+        $view = $this->view();
+
+        FilePond::widget(
+            [
+                'name' => 'file',
+                'crop' => true,
+                'cropper' => ['labels' => 'x'],
+                'view' => $view,
+            ],
+        );
+
+        self::assertStringContainsString(
+            '"cropper":{"aspectRatio":null,"aspectRatios":["free","1:1","16:9","4:3","3:2"],"labels":{"apply":"Apply",'
+            . '"cancel":"Cancel","free":"Free","reset":"Reset","title":"Edit image","zoomIn":"Zoom in",'
+            . '"zoomOut":"Zoom out"},"options":{},"inputId":"w0-crop"}});',
+            self::script($view),
+            'Defaults must be emitted with an empty options object.',
+        );
+    }
+
+    public function testDerivedExtensionOptionKeysMatchSharedFixture(): void
     {
         $this->mockWebApplication();
 
@@ -480,26 +172,66 @@ final class FilePondTest extends TestCase
             [
                 'name' => 'file',
                 'acceptedFileTypes' => ['image/*'],
-                'files' => [['source' => '/uploads/logo.png', 'options' => ['type' => 'local']]],
+                'minFileSize' => 1,
+                'maxFileSize' => 2,
+                'minFiles' => 1,
+                'maxFiles' => 2,
+                'maxTotalFileSize' => 3,
                 'view' => $view,
             ],
         );
 
-        $options = self::decodeOptions($view);
+        $extensions = self::config($view)['extensions'] ?? null;
 
-        self::assertSame(
-            ['image/*'],
-            $options['acceptedFileTypes'] ?? null,
-            'Accepted types must be emitted.',
+        self::assertIsArray(
+            $extensions,
+            'Extensions must be an object.',
         );
         self::assertSame(
-            [['source' => '/uploads/logo.png', 'options' => ['type' => 'local']]],
-            $options['files'] ?? null,
-            'Initial files must be emitted.',
+            json_decode((string) file_get_contents(self::OPTION_KEYS_PATH), true),
+            array_map(static fn(mixed $options): array => is_array($options) ? array_keys($options) : [], $extensions),
+            'Derived option keys must match the fixture that the JavaScript suite checks against FilePond.',
         );
     }
 
-    public function testImageEditEditorFromConfigIsPreserved(): void
+    public function testEncodedCropKeepsStateInPayload(): void
+    {
+        $this->mockWebApplication();
+
+        $view = $this->view();
+
+        $html = FilePond::widget(
+            [
+                'name' => 'avatar',
+                'crop' => true,
+                'encoded' => true,
+                'view' => $view,
+            ],
+        );
+
+        self::assertSame(
+            "<file-pond class=\"filepond\">\n<input id=\"w0\" name=\"avatar\" type=\"file\">\n</file-pond>",
+            $html,
+            'Encoded mode must not render the hidden crop input.',
+        );
+        self::assertStringStartsWith(
+            'yii2FilePond.create("w0", {"encoded":true,',
+            self::script($view),
+            'Encoded mode must be enabled.',
+        );
+        self::assertStringEndsWith(
+            '"options":{},"inputId":null}});',
+            self::script($view),
+            'Crop input ID must be null in encoded mode.',
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     * @param array<string, mixed> $expected
+     */
+    #[DataProviderExternal(FilePondProvider::class, 'posters')]
+    public function testEntriesConvertRelativePosterUrls(array $entry, array $expected): void
     {
         $this->mockWebApplication();
 
@@ -508,123 +240,186 @@ final class FilePondTest extends TestCase
         FilePond::widget(
             [
                 'name' => 'file',
-                'allowImageEdit' => true,
-                'config' => ['imageEditEditor' => new JsExpression('window.customEditor')],
+                'entries' => ['first' => $entry],
                 'view' => $view,
             ],
         );
 
-        $script = self::script($view);
-
         self::assertStringContainsString(
-            '"imageEditEditor":window.customEditor',
-            $script,
-            'Custom editor expected.',
-        );
-        self::assertStringNotContainsString(
-            'createEditor',
-            $script,
-            'Default editor must not be injected.',
+            ',"entries":[' . Json::htmlEncode($expected) . '],"cropper":null});',
+            self::script($view),
+            'Only relative poster URLs must be made absolute.',
         );
     }
 
-    public function testImageEditInjectsEditorExpressionAndAssets(): void
+    public function testExtensionsMergeLastPerExtension(): void
     {
         $this->mockWebApplication();
 
         $view = $this->view();
 
-        FilePond::widget(['name' => 'file', 'allowImageEdit' => true, 'view' => $view]);
-
-        $script = self::script($view);
-
-        $bundles = array_keys($view->assetBundles);
+        FilePond::widget(
+            [
+                'name' => 'file',
+                'minFileSize' => 1,
+                'maxFileSize' => 10,
+                'maxFiles' => 2,
+                'rename' => [],
+                'extensions' => [
+                    'FileSizeValidator' => ['maxSize' => 20],
+                    'ListCountValidator' => new JsExpression('window.listCount'),
+                    'URLLoader' => [],
+                    'Custom' => ['callback' => new JsExpression('(entry) => entry')],
+                ],
+                'view' => $view,
+            ],
+        );
 
         self::assertStringContainsString(
-            '"imageEditEditor":yii2FilePond.cropper.createEditor({',
-            $script,
-            'Editor expression must be emitted raw.',
-        );
-        self::assertStringContainsString(
-            '"title":"Edit image"',
-            $script,
-            'Editor labels must be localized.',
-        );
-        self::assertStringContainsString(
-            '"FilePondPluginImageEdit"',
-            $script,
-            'Image Edit plugin must register.',
-        );
-        self::assertContains(
-            ImageEditAsset::class,
-            $bundles,
-            'Image Edit bundle must be registered.',
-        );
-        self::assertContains(
-            CropperAsset::class,
-            $bundles,
-            'Cropper.js bundle must be registered.',
-        );
-        self::assertContains(
-            FilePondCropperAsset::class,
-            $bundles,
-            'Editor adapter bundle must be registered.',
+            ',"extensions":{"FileSizeValidator":{"minSize":1,"maxSize":20},"ListCountValidator":window.listCount,'
+            . '"FileNameTransform":{},"URLLoader":{},"Custom":{"callback":(entry) => entry}},"entries":[],',
+            self::script($view),
+            'Extension options must be merged per extension, with empty options as objects.',
         );
     }
 
-    public function testLabelsAreTranslated(): void
+    public function testHostReceivesClassesAndAttributes(): void
+    {
+        $this->mockWebApplication();
+
+        $html = FilePond::widget(
+            [
+                'name' => 'file',
+                'options' => [
+                    'class' => 'form-control custom',
+                    'data-role' => 'upload',
+                    'id' => 'upload',
+                    'multiple' => true,
+                    'name' => 'other',
+                    'placeholder' => 'x',
+                    'required' => true,
+                    'value' => 'x',
+                ],
+                'view' => $this->view(),
+            ],
+        );
+
+        self::assertSame(
+            "<file-pond class=\"filepond custom\" data-role=\"upload\">\n"
+            . "<input id=\"upload\" name=\"file\" type=\"file\">\n</file-pond>",
+            $html,
+            'Host must carry the classes and remaining attributes without form-control.',
+        );
+    }
+
+    public function testImageResolutionPassesAspectRatioLimits(): void
+    {
+        $this->mockWebApplication();
+
+        $view = $this->view();
+
+        FilePond::widget(
+            [
+                'name' => 'file',
+                'imageResolution' => [
+                    'minWidth' => 200,
+                    'minAspectRatio' => 1,
+                    'maxAspectRatio' => 1.7778,
+                ],
+                'view' => $view,
+            ],
+        );
+
+        self::assertStringContainsString(
+            ',"extensions":{"MediaResolutionValidator":{"minWidth":200,"minAspectRatio":1,"maxAspectRatio":1.7778}},',
+            self::script($view),
+            'Aspect ratio limits must reach the MediaResolutionValidator unchanged.',
+        );
+    }
+
+    public function testLocaleIgnoresPackageMessageSource(): void
+    {
+        $this->mockWebApplication(
+            [
+                'language' => 'xx',
+                'components' => [
+                    'i18n' => [
+                        'translations' => [
+                            FilePond::TRANSLATION_CATEGORY => [
+                                'class' => ArrayMessageSource::class,
+                                'messages' => [
+                                    'Remove' => 'Discard',
+                                    'Edit' => 'Modify',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        );
+
+        $view = $this->view();
+
+        FilePond::widget(
+            [
+                'name' => 'file',
+                'view' => $view,
+            ],
+        );
+
+        self::assertSame(
+            self::bundledLocale('en-gb'),
+            self::config($view)['locale'] ?? null,
+            'FilePond texts must come from the bundled locale only.',
+        );
+    }
+
+    #[DataProviderExternal(FilePondProvider::class, 'localeLanguages')]
+    public function testLocaleMatchesBundledLocaleFile(string $language, string $code): void
+    {
+        $this->mockWebApplication(['language' => $language]);
+
+        $view = $this->view();
+
+        FilePond::widget(
+            [
+                'name' => 'file',
+                'view' => $view,
+            ],
+        );
+
+        self::assertSame(
+            self::bundledLocale($code),
+            self::config($view)['locale'] ?? null,
+            "Locale must equal the '{$code}' file.",
+        );
+    }
+
+    public function testLocalePropertyIsMergedLast(): void
     {
         $this->mockWebApplication(['language' => 'es']);
 
         $view = $this->view();
 
-        FilePond::widget(['name' => 'file', 'view' => $view]);
-
-        $options = self::decodeOptions($view);
-
-        self::assertSame(
-            'Tipo de archivo no permitido',
-            $options['labelFileTypeNotAllowed'] ?? null,
-            'Label must be Spanish.',
-        );
-        self::assertSame(
-            'El tamaño máximo del archivo es {filesize}',
-            $options['labelMaxFileSize'] ?? null,
-            'Placeholders must survive translation.',
-        );
-    }
-
-    public function testLabelsFollowEnabledValidationPlugins(): void
-    {
-        $this->mockWebApplication();
-
-        $view = $this->view();
-
         FilePond::widget(
             [
                 'name' => 'file',
-                'allowFileSizeValidation' => false,
-                'allowFileTypeValidation' => false,
+                'locale' => [
+                    'descriptionBrowseDrop' => 'Suelta tus imágenes o [examina]',
+                    'custom' => 'x',
+                ],
                 'view' => $view,
             ],
         );
 
-        $options = self::decodeOptions($view);
-
-        self::assertArrayHasKey(
-            'labelIdle',
-            $options,
-            'Core label must always be present.',
-        );
-        self::assertArrayNotHasKey(
-            'labelMaxFileSize',
-            $options,
-            'Size labels require the size plugin.',
-        );
-        self::assertArrayNotHasKey(
-            'labelFileTypeNotAllowed',
-            $options,
-            'Type labels require the type plugin.',
+        self::assertSame(
+            [
+                ...self::bundledLocale('es-es'),
+                'descriptionBrowseDrop' => 'Suelta tus imágenes o [examina]',
+                'custom' => 'x',
+            ],
+            self::config($view)['locale'] ?? null,
+            'Overrides must replace keys in place and append new keys.',
         );
     }
 
@@ -632,7 +427,13 @@ final class FilePondTest extends TestCase
     {
         $this->mockWebApplication();
 
-        $html = FilePond::widget(['model' => new TestForm(), 'name' => 'custom', 'view' => $this->view()]);
+        $html = FilePond::widget(
+            [
+                'model' => new TestForm(),
+                'name' => 'custom',
+                'view' => $this->view(),
+            ],
+        );
 
         self::assertStringContainsString(
             'name="custom"',
@@ -645,239 +446,50 @@ final class FilePondTest extends TestCase
     {
         $this->mockWebApplication();
 
-        $html = FilePond::widget(['name' => 'file', 'options' => ['id' => 42], 'view' => $this->view()]);
+        $html = FilePond::widget(
+            [
+                'name' => 'file',
+                'options' => ['id' => 42],
+                'view' => $this->view(),
+            ],
+        );
 
         self::assertStringContainsString(
-            'id="w0"',
+            '<input id="w0" name="file" type="file">',
             $html,
             'Widget id must be used when the option is not a string.',
         );
     }
 
-    public function testOptionsEmitEveryTypedValue(): void
-    {
-        $this->mockWebApplication();
-
-        $widget = new FilePond(
-            [
-                'name' => 'file',
-                'acceptedFileTypes' => ['image/png'],
-                'allowMultiple' => true,
-                'files' => ['/a.png'],
-                'imageCropAspectRatio' => '3:2',
-                'labelIdle' => 'Drop',
-                'maxFiles' => 4,
-                'maxFileSize' => '1MB',
-                'maxTotalFileSize' => 4096,
-                'minFileSize' => '1KB',
-                'required' => true,
-                'view' => $this->view(),
-            ],
-        );
-
-        $options = $widget->getOptions();
-
-        self::assertSame(
-            ['image/png'],
-            $options['acceptedFileTypes'] ?? null,
-            'Accepted types expected.',
-        );
-        self::assertTrue(
-            $options['allowMultiple'] ?? null,
-            'Multiple flag expected.',
-        );
-        self::assertSame(
-            ['/a.png'],
-            $options['files'] ?? null,
-            'Files expected.',
-        );
-        self::assertSame(
-            '3:2',
-            $options['imageCropAspectRatio'] ?? null,
-            'Aspect ratio expected.',
-        );
-        self::assertSame(
-            'Drop',
-            $options['labelIdle'] ?? null,
-            'Custom idle label expected.',
-        );
-        self::assertSame(
-            4,
-            $options['maxFiles'] ?? null,
-            'Max files expected.',
-        );
-        self::assertSame(
-            '1MB',
-            $options['maxFileSize'] ?? null,
-            'Max file size expected.',
-        );
-        self::assertSame(
-            4096,
-            $options['maxTotalFileSize'] ?? null,
-            'Max total size expected.',
-        );
-        self::assertSame(
-            '1KB',
-            $options['minFileSize'] ?? null,
-            'Min file size expected.',
-        );
-        self::assertTrue(
-            $options['required'] ?? null,
-            'Required flag expected.',
-        );
-    }
-
-    public function testOptionsMatchDefaultsExactly(): void
-    {
-        $this->mockWebApplication();
-
-        $widget = new FilePond(['name' => 'file', 'maxFiles' => 2, 'view' => $this->view()]);
-
-        self::assertSame(
-            [
-                'labelIdle' => 'Drag & Drop your files or <span class="filepond--label-action"> Browse </span>',
-                'labelMaxFileSize' => 'Maximum file size is {filesize}',
-                'labelMaxFileSizeExceeded' => 'File is too large',
-                'labelMaxTotalFileSize' => 'Maximum total file size is {filesize}',
-                'labelMaxTotalFileSizeExceeded' => 'Maximum total size exceeded',
-                'labelMinFileSize' => 'Minimum file size is {filesize}',
-                'labelMinFileSizeExceeded' => 'File is too small',
-                'fileValidateTypeLabelExpectedTypes' => 'Expects {allButLastType} or {lastType}',
-                'labelFileTypeNotAllowed' => 'File type not allowed',
-                'allowFileEncode' => true,
-                'allowFilePoster' => false,
-                'allowFileRename' => false,
-                'allowFileSizeValidation' => true,
-                'allowFileTypeValidation' => true,
-                'allowImageCrop' => false,
-                'allowImageEdit' => false,
-                'allowImageExifOrientation' => true,
-                'allowImagePreview' => true,
-                'allowImageTransform' => false,
-                'allowMultiple' => false,
-                'allowPdfPreview' => false,
-                'maxFiles' => 2,
-                'required' => false,
-            ],
-            $widget->getOptions(),
-            'Default options must contain the labels, the plugin switches, and the typed values in order.',
-        );
-    }
-
-    public function testOptionsOmitNullAndEmptyTypedValues(): void
+    public function testRegistersAssetAndDefaultConfigAtEndPosition(): void
     {
         $this->mockWebApplication();
 
         $view = $this->view();
 
-        FilePond::widget(['name' => 'file', 'view' => $view]);
-
-        $options = self::decodeOptions($view);
-
-        self::assertArrayNotHasKey(
-            'acceptedFileTypes',
-            $options,
-            'Empty accepted types must be omitted.',
-        );
-        self::assertArrayNotHasKey(
-            'files',
-            $options,
-            'Empty files must be omitted.',
-        );
-        self::assertArrayNotHasKey(
-            'maxFiles',
-            $options,
-            '`null` values must be omitted.',
-        );
-        self::assertArrayNotHasKey(
-            'imageCropAspectRatio',
-            $options,
-            '`null` values must be omitted.',
-        );
-        self::assertFalse(
-            $options['required'] ?? null,
-            'Boolean defaults must be emitted.',
-        );
-    }
-
-    public function testPluginsFollowEffectiveOptions(): void
-    {
-        $this->mockWebApplication();
-
-        $widget = new FilePond(
-            [
-                'name' => 'file',
-                'allowImagePreview' => true,
-                'allowPdfPreview' => true,
-                'config' => ['allowImagePreview' => false],
-                'view' => $this->view(),
-            ],
-        );
-
-        $plugins = $widget->getPlugins();
-
-        self::assertContains(
-            Plugin::PDF_PREVIEW,
-            $plugins,
-            'Enabled plugin must be listed.',
-        );
-        self::assertNotContains(
-            Plugin::IMAGE_PREVIEW,
-            $plugins,
-            'Config must be able to disable a plugin.',
-        );
-        self::assertSame(
-            [
-                Plugin::FILE_ENCODE,
-                Plugin::FILE_VALIDATE_SIZE,
-                Plugin::FILE_VALIDATE_TYPE,
-                Plugin::IMAGE_EXIF_ORIENTATION,
-                Plugin::PDF_PREVIEW,
-            ],
-            $plugins,
-            'Plugins must follow the enum order.',
-        );
-    }
-
-    public function testPluginsRequireStrictBooleanOptions(): void
-    {
-        $this->mockWebApplication();
-
-        $widget = new FilePond(['name' => 'file', 'config' => ['allowPdfPreview' => 1], 'view' => $this->view()]);
-
-        self::assertNotContains(
-            Plugin::PDF_PREVIEW,
-            $widget->getPlugins(),
-            'Truthy values must not enable plugins.',
-        );
-    }
-
-    public function testRemovesFormControlClassAndKeepsOtherClasses(): void
-    {
-        $this->mockWebApplication();
-
         $html = FilePond::widget(
             [
-                'name' => 'file',
-                'options' => ['class' => 'form-control custom', 'data-role' => 'upload', 'placeholder' => 'x'],
-                'view' => $this->view(),
+                'name' => 'avatar',
+                'view' => $view,
             ],
         );
 
-        self::assertStringContainsString(
-            'class="custom filepond"',
+        self::assertSame(
+            "<file-pond class=\"filepond\">\n<input id=\"w0\" name=\"avatar\" type=\"file\">\n</file-pond>",
             $html,
-            'Bootstrap class must be removed.',
+            'Host must wrap the native input.',
         );
-        self::assertStringContainsString(
-            'data-role="upload"',
-            $html,
-            'Other attributes must be preserved.',
+        self::assertArrayHasKey(
+            FilePondAsset::class,
+            $view->assetBundles,
+            'Asset bundle must be registered.',
         );
-        self::assertStringNotContainsString(
-            'placeholder',
-            $html,
-            'Placeholder is not valid for file inputs.',
+        self::assertSame(
+            'yii2FilePond.create("w0", {"encoded":false,"noAttribution":false,"workersUrl":null,"locale":'
+            . Json::htmlEncode(self::bundledLocale('en-gb'))
+            . ',"extensions":{},"entries":[],"cropper":null});',
+            self::script($view),
+            'Default configuration must match the runtime contract.',
         );
     }
 
@@ -885,150 +497,133 @@ final class FilePondTest extends TestCase
     {
         $this->mockWebApplication();
 
-        $html = FilePond::widget(['model' => new TestForm(), 'attribute' => 'avatar', 'view' => $this->view()]);
-
-        self::assertStringContainsString(
-            'id="testform-avatar"',
-            $html,
-            'Id must derive from the model.',
+        $html = FilePond::widget(
+            [
+                'model' => new TestForm(),
+                'attribute' => 'avatar',
+                'view' => $this->view(),
+            ],
         );
-        self::assertStringContainsString(
-            'name="TestForm[avatar]"',
-            $html,
-            'Name must derive from the model.',
-        );
-    }
-
-    public function testRenderInputWithName(): void
-    {
-        $this->mockWebApplication();
-
-        $html = FilePond::widget(['name' => 'avatar', 'view' => $this->view()]);
 
         self::assertSame(
-            '<input class="filepond" id="w0" name="avatar" type="file">',
+            "<file-pond class=\"filepond\">\n<input id=\"testform-avatar\" name=\"TestForm[avatar]\" type=\"file\">\n"
+            . '</file-pond>',
             $html,
-            'Input must render with the widget class, id, name, and type.',
+            'Id and name must derive from the model.',
         );
     }
 
-    public function testRequiredAddsAttributeAndOption(): void
+    public function testRendersRepresentativeConfiguration(): void
     {
         $this->mockWebApplication();
 
         $view = $this->view();
 
-        $html = FilePond::widget(['name' => 'file', 'required' => true, 'view' => $view]);
+        $html = FilePond::widget(
+            [
+                'name' => 'Upload[files]',
+                'multiple' => true,
+                'required' => true,
+                'acceptedFileTypes' => ['image/*', 'application/pdf'],
+                'minFileSize' => 1024,
+                'maxFileSize' => '5MB',
+                'minFiles' => 1,
+                'maxFiles' => 3,
+                'maxTotalFileSize' => 10485760,
+                'rename' => ['renameEntry' => new JsExpression('(entry) => entry.name')],
+                'imageTransform' => ['width' => 1600, 'type' => 'image/webp'],
+                'imageResolution' => ['minWidth' => 200],
+                'crop' => true,
+                'cropAspectRatio' => '1:1',
+                'entries' => [
+                    ['name' => 'a.jpg', 'size' => 1234, 'type' => 'image/jpeg', 'poster' => '/a.jpg', 'value' => 'a.jpg'],
+                ],
+                'noAttribution' => true,
+                'workersUrl' => '/assets/dist/workers',
+                'options' => ['class' => 'custom'],
+                'view' => $view,
+            ],
+        );
 
-        self::assertStringContainsString(
-            'required',
+        self::assertSame(
+            "<file-pond class=\"filepond custom\">\n"
+            . '<input id="w0" name="Upload[files][]" type="file" multiple accept="image/*,application/pdf" required>'
+            . "\n</file-pond>\n"
+            . '<input id="w0-crop" name="Upload[files_crop]" type="hidden">',
             $html,
-            'Input must carry the `required` attribute.',
+            'Markup must match the runtime contract.',
         );
-        self::assertTrue(
-            self::decodeOptions($view)['required'] ?? null,
-            'Option must be enabled.',
-        );
-    }
-
-    public function testScriptIsRegisteredAtEndPositionWithJsonOptions(): void
-    {
-        $this->mockWebApplication();
-
-        $view = $this->view();
-
-        FilePond::widget(['name' => 'file', 'view' => $view]);
-
-        $script = self::script($view);
-
-        self::assertArrayHasKey(
-            View::POS_END,
-            $view->js,
-            'Script must be registered at `POS_END`.',
-        );
-        self::assertStringStartsWith(
-            'yii2FilePond.create("w0", ["FilePondPluginFileEncode","FilePondPluginFileValidateSize",'
-            . '"FilePondPluginFileValidateType","FilePondPluginImageExifOrientation","FilePondPluginImagePreview"], {',
-            $script,
-            'Runtime call must target the input and list the plugin globals as strings.',
-        );
-        self::assertStringEndsWith(
-            '});',
-            $script,
-            'Options object must close the call.',
+        self::assertSame(
+            'yii2FilePond.create("w0", {"encoded":false,"noAttribution":true,"workersUrl":"\/assets\/dist\/workers",'
+            . '"locale":' . Json::htmlEncode(self::bundledLocale('en-gb')) . ',"extensions":{'
+            . '"FileSizeValidator":{"minSize":1024,"maxSize":"5MB"},'
+            . '"FileMimeTypeValidator":{"accept":["image\/*","application\/pdf"]},'
+            . '"ListCountValidator":{"minFiles":1,"maxFiles":3},'
+            . '"ListSizeValidator":{"maxListSize":10485760},'
+            . '"FileNameTransform":{"renameEntry":(entry) => entry.name},'
+            . '"ImageBitmapTransform":{"width":1600,"type":"image\/webp"},'
+            . '"MediaResolutionValidator":{"minWidth":200}},'
+            . '"entries":[{"name":"a.jpg","size":1234,"type":"image\/jpeg",'
+            . '"poster":"https:\/\/example.com\/a.jpg","value":"a.jpg"}],'
+            . '"cropper":{"aspectRatio":"1:1","aspectRatios":["free","1:1","16:9","4:3","3:2"],'
+            . '"labels":{"apply":"Apply","cancel":"Cancel","free":"Free","reset":"Reset","title":"Edit image",'
+            . '"zoomIn":"Zoom in","zoomOut":"Zoom out"},"options":{},"inputId":"w0-crop"}});',
+            self::script($view),
+            'Configuration must match the runtime contract.',
         );
     }
 
-    public function testThrowInvalidConfigExceptionForAspectRatioWithLeadingText(): void
+    #[DataProviderExternal(FilePondProvider::class, 'invalidAspectRatios')]
+    public function testThrowInvalidConfigExceptionForMalformedAspectRatio(string $ratio): void
     {
         $this->mockWebApplication();
 
         $this->expectException(InvalidConfigException::class);
         $this->expectExceptionMessage(
-            Message::INVALID_CROP_ASPECT_RATIO->getMessage('x1:1'),
+            Message::INVALID_CROP_ASPECT_RATIO->getMessage($ratio),
         );
 
-        new FilePond(['name' => 'file', 'imageCropAspectRatio' => 'x1:1']);
+        new FilePond(
+            [
+                'name' => 'file',
+                'crop' => true,
+                'cropAspectRatio' => $ratio,
+            ]
+        );
     }
 
-    public function testThrowInvalidConfigExceptionForAspectRatioWithTrailingText(): void
+    public function testThrowInvalidConfigExceptionWhenCropAspectRatioWithoutCrop(): void
     {
         $this->mockWebApplication();
 
         $this->expectException(InvalidConfigException::class);
         $this->expectExceptionMessage(
-            Message::INVALID_CROP_ASPECT_RATIO->getMessage('1:1x'),
+            Message::CROP_ASPECT_RATIO_REQUIRES_CROP->getMessage(),
         );
 
-        new FilePond(['name' => 'file', 'imageCropAspectRatio' => '1:1x']);
+        new FilePond(
+            [
+                'name' => 'file',
+                'cropAspectRatio' => '1:1',
+            ]
+        );
     }
 
-    public function testThrowInvalidConfigExceptionForMalformedAspectRatio(): void
+    public function testThrowInvalidConfigExceptionWhenCropperOptionsWithoutCrop(): void
     {
         $this->mockWebApplication();
 
         $this->expectException(InvalidConfigException::class);
         $this->expectExceptionMessage(
-            Message::INVALID_CROP_ASPECT_RATIO->getMessage('square'),
+            Message::CROPPER_REQUIRES_CROP->getMessage(),
         );
 
-        new FilePond(['name' => 'file', 'imageCropAspectRatio' => 'square']);
-    }
-
-    public function testThrowInvalidConfigExceptionForZeroAspectRatio(): void
-    {
-        $this->mockWebApplication();
-
-        $this->expectException(InvalidConfigException::class);
-        $this->expectExceptionMessage(
-            Message::INVALID_CROP_ASPECT_RATIO->getMessage('0:1'),
+        new FilePond(
+            [
+                'name' => 'file',
+                'cropper' => ['aspectRatios' => ['1:1']],
+            ],
         );
-
-        new FilePond(['name' => 'file', 'imageCropAspectRatio' => '0:1']);
-    }
-
-    public function testThrowInvalidConfigExceptionForZeroHeightAspectRatio(): void
-    {
-        $this->mockWebApplication();
-
-        $this->expectException(InvalidConfigException::class);
-        $this->expectExceptionMessage(
-            Message::INVALID_CROP_ASPECT_RATIO->getMessage('1:0.0'),
-        );
-
-        new FilePond(['name' => 'file', 'imageCropAspectRatio' => '1:0.0']);
-    }
-
-    public function testThrowInvalidConfigExceptionWhenCropperOptionsWithoutImageEdit(): void
-    {
-        $this->mockWebApplication();
-
-        $this->expectException(InvalidConfigException::class);
-        $this->expectExceptionMessage(
-            Message::CROPPER_REQUIRES_IMAGE_EDIT->getMessage(),
-        );
-
-        new FilePond(['name' => 'file', 'cropper' => ['aspectRatios' => ['1:1']]]);
     }
 
     public function testTwoWidgetsRegisterIndependentScripts(): void
@@ -1037,50 +632,73 @@ final class FilePondTest extends TestCase
 
         $view = $this->view();
 
-        FilePond::widget(['name' => 'first', 'maxFiles' => 1, 'view' => $view]);
-        FilePond::widget(['name' => 'second', 'maxFiles' => 3, 'view' => $view]);
+        FilePond::widget(
+            [
+                'name' => 'first',
+                'maxFiles' => 1,
+                'view' => $view,
+            ],
+        );
+        FilePond::widget(
+            [
+                'name' => 'second',
+                'maxFiles' => 3,
+                'view' => $view,
+            ],
+        );
 
         $registered = $view->js[View::POS_END] ?? [];
 
-        $scripts = implode(
-            "\n",
-            array_map(static fn(mixed $script): string => is_string($script)
-                ? $script : '', is_array($registered) ? $registered : []),
-        );
+        $scripts = implode("\n", array_filter(is_array($registered) ? $registered : [], is_string(...)));
 
         self::assertStringContainsString(
-            'yii2FilePond.create("w0"',
+            'yii2FilePond.create("w0", {',
             $scripts,
             'First widget script expected.',
         );
         self::assertStringContainsString(
-            'yii2FilePond.create("w1"',
+            '"ListCountValidator":{"maxFiles":1}',
+            $scripts,
+            'First options must be isolated.',
+        );
+        self::assertStringContainsString(
+            'yii2FilePond.create("w1", {',
             $scripts,
             'Second widget script expected.',
         );
-        self::assertSame(
-            1,
-            preg_match('/"maxFiles":1/', $scripts),
-            'First options must be isolated.',
-        );
-        self::assertSame(
-            1,
-            preg_match('/"maxFiles":3/', $scripts),
+        self::assertStringContainsString(
+            '"ListCountValidator":{"maxFiles":3}',
+            $scripts,
             'Second options must be isolated.',
         );
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      */
-    private static function decodeOptions(View $view): array
+    private static function bundledLocale(string $code): array
+    {
+        $locale = require self::LOCALE_PATH . "/{$code}.php";
+
+        return is_array($locale)
+            ? $locale
+            : [];
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private static function config(View $view): array
     {
         $script = self::script($view);
 
-        $json = substr($script, (int) strpos($script, ', {') + 2, -2);
+        $prefix = 'yii2FilePond.create("w0", ';
 
-        /** @var array<string, mixed> */
-        return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        $config = json_decode(substr($script, strlen($prefix), -2), true);
+
+        return is_array($config)
+            ? $config
+            : [];
     }
 
     private static function script(View $view): string
@@ -1089,21 +707,8 @@ final class FilePondTest extends TestCase
 
         $script = is_array($registered) ? end($registered) : false;
 
-        return is_string($script) ? $script : '';
-    }
-
-    /**
-     * @param array<array-key, mixed> $files
-     */
-    private static function url(array $files): string
-    {
-        $url = $files[0] ?? null;
-
-        self::assertIsString(
-            $url,
-            'First asset file must be a string.',
-        );
-
-        return $url;
+        return is_string($script)
+            ? $script
+            : '';
     }
 }

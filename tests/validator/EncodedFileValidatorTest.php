@@ -24,13 +24,53 @@ final class EncodedFileValidatorTest extends TestCase
     {
         $this->mockWebApplication();
 
-        $validator = new EncodedFileValidator(['maxFiles' => 2, 'maxSize' => 5, 'minSize' => 5]);
+        $validator = new EncodedFileValidator(
+            [
+                'maxFiles' => 2,
+                'maxSize' => 5,
+                'minSize' => 5,
+            ],
+        );
 
-        $payload = [self::payload('a.txt', 'hello'), self::payload('b.txt', 'world')];
+        $payload = [
+            self::payload('a.txt', 'hello'),
+            self::payload('b.txt', 'world'),
+        ];
 
         self::assertTrue(
             $validator->validate($payload),
             'Limits must be inclusive.',
+        );
+    }
+
+    public function testAcceptsKeptValuesWithoutValidatingThem(): void
+    {
+        $this->mockWebApplication();
+
+        $validator = new EncodedFileValidator(
+            [
+                'allowValues' => true,
+                'extensions' => ['png'],
+                'maxFiles' => 3,
+            ],
+        );
+
+        self::assertTrue(
+            $validator->validate(['uploads/kept.jpg', self::payload('logo.png', self::PNG), 'other.gif']),
+            'Kept values must pass while payloads are validated.',
+        );
+        self::assertTrue(
+            $validator->validate('uploads/kept.jpg'),
+            'A kept value alone must satisfy the upload.',
+        );
+        self::assertFalse(
+            $validator->validate(['uploads/kept.jpg', self::payload('logo.txt', 'hello')], $error),
+            'Payloads must still be validated next to kept values.',
+        );
+        self::assertSame(
+            'Only files with these extensions are allowed: png.',
+            $error,
+            'Extension message expected for the payload.',
         );
     }
 
@@ -105,10 +145,30 @@ final class EncodedFileValidatorTest extends TestCase
     {
         $this->mockWebApplication();
 
-        $extension = new EncodedFileValidator(['extensions' => ['jpg'], 'wrongExtension' => '{file}: {extensions}']);
-        $mime = new EncodedFileValidator(['mimeTypes' => ['image/*'], 'wrongMimeType' => '{file}: {mimeTypes}']);
-        $big = new EncodedFileValidator(['maxSize' => 1, 'tooBig' => '{file} > {formattedLimit} ({limit})']);
-        $small = new EncodedFileValidator(['minSize' => 9, 'tooSmall' => '{file} < {formattedLimit} ({limit})']);
+        $extension = new EncodedFileValidator(
+            [
+                'extensions' => ['jpg'],
+                'wrongExtension' => '{file}: {extensions}',
+            ],
+        );
+        $mime = new EncodedFileValidator(
+            [
+                'mimeTypes' => ['image/*'],
+                'wrongMimeType' => '{file}: {mimeTypes}',
+            ],
+        );
+        $big = new EncodedFileValidator(
+            [
+                'maxSize' => 1,
+                'tooBig' => '{file} > {formattedLimit} ({limit})',
+            ],
+        );
+        $small = new EncodedFileValidator(
+            [
+                'minSize' => 9,
+                'tooSmall' => '{file} < {formattedLimit} ({limit})',
+            ],
+        );
 
         $extension->validate(self::payload('logo.png', self::PNG), $extensionError);
         $mime->validate(self::payload('a.txt', 'hello'), $mimeError);
@@ -181,7 +241,13 @@ final class EncodedFileValidatorTest extends TestCase
     {
         $this->mockWebApplication();
 
-        $validator = new EncodedFileValidator(['attributes' => 'avatar', 'on' => 'create', 'except' => 'update']);
+        $validator = new EncodedFileValidator(
+            [
+                'attributes' => 'avatar',
+                'on' => 'create',
+                'except' => 'update',
+            ],
+        );
 
         self::assertSame(
             ['avatar'],
@@ -228,11 +294,54 @@ final class EncodedFileValidatorTest extends TestCase
         );
     }
 
+    public function testKeptValuesCountTowardMaxFiles(): void
+    {
+        $this->mockWebApplication();
+
+        $validator = new EncodedFileValidator(
+            [
+                'allowValues' => true,
+                'maxFiles' => 2,
+            ]
+        );
+
+        self::assertTrue(
+            $validator->validate(['a.jpg', self::payload('b.txt', 'b')]),
+            'Files and kept values at the limit must pass.',
+        );
+        self::assertFalse(
+            $validator->validate(['a.jpg', 'b.jpg', self::payload('c.txt', 'c')], $error),
+            'Files and kept values above the limit must be rejected.',
+        );
+        self::assertSame(
+            'You can upload at most 2 files.',
+            $error,
+            'Too many message expected.',
+        );
+        self::assertFalse(
+            $validator->validate(['', null], $error),
+            'Blank list must be rejected with kept values allowed.',
+        );
+        self::assertSame(
+            'Please upload a file.',
+            $error,
+            'Upload required message expected.',
+        );
+    }
+
     public function testNormalizesExtensionAndMimeTypeLists(): void
     {
         $this->mockWebApplication();
 
-        $validator = new EncodedFileValidator(['extensions' => [' Jpg ', 'PNG'], 'mimeTypes' => 'IMAGE/PNG | text/*']);
+        $validator = new EncodedFileValidator(
+            [
+                'extensions' => [
+                    ' Jpg ',
+                    'PNG',
+                ],
+                'mimeTypes' => 'IMAGE/PNG | text/*',
+            ],
+        );
 
         self::assertSame(
             ['jpg', 'png'],
@@ -352,6 +461,27 @@ final class EncodedFileValidatorTest extends TestCase
         );
     }
 
+    public function testRejectsKeptValuesByDefault(): void
+    {
+        $this->mockWebApplication();
+
+        $validator = new EncodedFileValidator();
+
+        self::assertFalse(
+            $validator->allowValues,
+            'Kept values must be disabled by default.',
+        );
+        self::assertFalse(
+            $validator->validate(['uploads/kept.jpg'], $error),
+            'Plain values must be rejected unless allowed.',
+        );
+        self::assertSame(
+            'The uploaded file is not a valid FilePond payload.',
+            $error,
+            'Payload message expected.',
+        );
+    }
+
     public function testRejectsMoreFilesThanAllowed(): void
     {
         $this->mockWebApplication();
@@ -424,6 +554,12 @@ final class EncodedFileValidatorTest extends TestCase
 
     private static function payload(string $name, string $content): string
     {
-        return json_encode(['name' => $name, 'data' => base64_encode($content)], JSON_THROW_ON_ERROR);
+        return json_encode(
+            [
+                'name' => $name,
+                'data' => base64_encode($content),
+            ],
+            JSON_THROW_ON_ERROR,
+        );
     }
 }

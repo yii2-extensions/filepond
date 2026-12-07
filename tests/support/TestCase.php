@@ -11,19 +11,23 @@ use yii\base\{InvalidConfigException, Widget};
 use yii\di\Container;
 use yii\helpers\ArrayHelper;
 use yii\web\{Application, View};
+use yii2\extensions\filepond\asset\FilePondAsset;
 use yii2\extensions\filepond\Bootstrap;
+use yii2\extensions\filepond\i18n\FilePondLocale;
 use yii2\extensions\filepond\tests\support\stub\MockerFunctions;
 
 use function basename;
 use function dirname;
+use function file_put_contents;
 use function is_dir;
 use function mkdir;
 
 /**
  * Base class for the extension test suite.
  *
- * Provides a web application factory with an asset manager publishing into `runtime`, the extension bootstrap, and
- * cleanup of published assets and mocked functions after each test.
+ * Provides a web application factory with an asset manager publishing into `runtime`, a stub build directory for
+ * {@see FilePondAsset}, the extension bootstrap, and cleanup of published assets, cached locales, and mocked functions
+ * around each test.
  */
 abstract class TestCase extends \PHPUnit\Framework\TestCase
 {
@@ -44,6 +48,8 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase
             mkdir($assetPath, 0o777, true);
         }
 
+        $distPath = self::stubDistPath();
+
         return new Application(
             ArrayHelper::merge(
                 [
@@ -56,8 +62,10 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase
                             'basePath' => $assetPath,
                             'baseUrl' => '/assets',
                             'hashCallback' => basename(...),
+                            'bundles' => [FilePondAsset::class => ['sourcePath' => $distPath]],
                         ],
                         'request' => [
+                            'hostInfo' => 'https://example.com',
                             'cookieValidationKey' => 'test-cookie-validation-key',
                             'scriptFile' => __DIR__ . '/index.php',
                             'scriptUrl' => '/index.php',
@@ -77,6 +85,27 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase
         MockerFunctions::reset();
 
         (new ReflectionClass(Widget::class))->setStaticPropertyValue('counter', 0);
+        (new ReflectionClass(FilePondLocale::class))->setStaticPropertyValue('locales', []);
+    }
+
+    /**
+     * Creates a stub build directory with empty bundle files, so assets publish before `npm run build` has run.
+     *
+     * @return string Absolute path of the stub directory.
+     */
+    protected static function stubDistPath(): string
+    {
+        $path = self::RUNTIME_PATH . '/dist';
+
+        if (!is_dir($path)) {
+            mkdir($path, 0o777, true);
+        }
+
+        foreach (['yii2-filepond.css', 'yii2-filepond.js', 'yii2-filepond.min.css', 'yii2-filepond.min.js'] as $file) {
+            file_put_contents("{$path}/{$file}", '');
+        }
+
+        return $path;
     }
 
     protected function tearDown(): void
@@ -84,6 +113,8 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase
         MockerFunctions::reset();
 
         (new ReflectionClass(Yii::class))->setStaticPropertyValue('app', null);
+
+        Yii::setLogger(null);
 
         Yii::$container = new Container();
 

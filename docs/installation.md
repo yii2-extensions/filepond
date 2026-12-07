@@ -4,10 +4,11 @@
 
 - PHP 8.3 or later with the `fileinfo` extension.
 - Yii2 `2.0.55` or later, or the Yii2 `22.x` development line.
-- Composer `2.10.2` or later.
-- [`php-forge/foxy`](https://github.com/php-forge/foxy) `^0.4` in the consuming application, with PHP `zlib` for its
-  native manager. Node.js and a JavaScript package manager are optional for installing this extension's assets.
-- The `gd` extension when images are cropped on the server with `ImageCropper`.
+- The `gd` extension when images are cropped on the server with `ImageCropper`. With the `exif` extension,
+  `ImageCropper` also honors the orientation of JPEG images.
+- A browser that runs FilePond 5: about Chrome 110, Firefox 115, Safari 16.4, or later. The bundle relies on custom
+  elements, form-associated elements, constructable stylesheets, `structuredClone()`, and `OffscreenCanvas`. Until the
+  bundle upgrades the element, or without JavaScript, the rendered file input still posts a regular upload.
 
 Yii2 `2.0.x` also needs its Bower asset packages. If the application's root `composer.json` does not already configure
 an asset repository, add Asset Packagist:
@@ -22,81 +23,30 @@ This setting belongs to the application root; Composer does not load repository 
 
 ## Install the extension
 
-For a PHP application, use Foxy's native manager to download the published FilePond, plugin, and Cropper.js assets
-through Composer. Merge this setting into the application's root `composer.json` before requiring the packages:
-
-```json
-{
-  "config": {
-    "foxy": {
-      "manager": "native"
-    }
-  }
-}
-```
-
-Authorize and require Foxy in that application:
-
 ```bash
-composer config allow-plugins.php-forge/foxy true
-composer require php-forge/foxy:^0.4 yii2-extensions/filepond:^0.2
+composer require yii2-extensions/filepond:^0.3
 ```
 
-The extension declares `extra.foxy=true`, so Foxy reads its runtime frontend requirements, merges them into the
-application `package.json`, and installs them in `node_modules` beside that file. FilePond's published assets and the
-extension's own committed assets are ready to serve. The extension's JavaScript development dependencies and build
-scripts are not copied into the application. Configuring Foxy inside the installed extension does not select the
-application's manager; the application owns that setting and must require and authorize the plugin itself.
+The package ships a prebuilt bundle in `src/asset/dist`: FilePond 5, the extensions the widget uses, Cropper.js, and the
+widget runtime as one script and one stylesheet, plus the FilePond worker scripts. `FilePondAsset` publishes that
+directory through the application's asset manager. The application needs no Node.js, npm, Foxy, or `@npm` alias for this
+package, and no FilePond packages in its own `package.json`.
 
-Commit the application's `composer.json`, `composer.lock`, `package.json`, and generated `foxy.lock`. `composer install`
-reuses matching `foxy.lock` versions, while `composer update` resolves frontend versions again. Do not commit the
-generated install directory. The native manager verifies registry tarball integrity, installs a flat dependency graph,
-and does not execute lifecycle scripts or provide executable links. See
-[Foxy's native manager documentation](https://github.com/php-forge/foxy/blob/0.4.0/docs/config.md#native-manager) for
-its supported package specifications and constraints.
-
-### Applications with an existing frontend build
-
-Keep the application's JavaScript manager when its dependencies need installation scripts, executable tools, or nested
-dependency versions. Foxy also supports npm, pnpm, Yarn, Bun, and Deno; set the chosen manager in the application's root
-`composer.json`, for example `"manager": "npm"`, and retain that manager's lockfile.
-
-The native manager owns its install directory and removes unlisted packages. Do not share that directory with npm or
-another installer. To isolate native assets from an existing `node_modules`, configure a dedicated directory:
-
-```json
-{
-  "config": {
-    "foxy": {
-      "manager": "native",
-      "native-install-dir": "runtime/frontend-assets"
-    }
-  }
-}
-```
-
-A relative `native-install-dir` is resolved from the directory containing the application's `package.json`
-(`config.foxy.root-package-json-dir`, or the Composer root by default). Set `@npm` to the resulting directory. Native
-mode installs the application's own frontend dependencies too; moving the install directory does not make build tools
-that require Node.js compatible with native installation.
-
-## Point the `@npm` alias to the asset directory
-
-Yii2 `2.0.x` defaults to `@vendor/npm`; Yii2 `22.x` defaults to `@app/node_modules`. Verify the alias against the actual
-Foxy install location in either version. For `config/web.php` one directory below the Composer root:
+`FilePondAsset` serves the minified files outside debug mode (`YII_DEBUG` is `false`) and the readable files otherwise.
+Force either variant for the whole application through the asset manager:
 
 ```php
 // config/web.php
 return [
-    'aliases' => [
-        '@npm' => dirname(__DIR__) . '/node_modules',
+    'components' => [
+        'assetManager' => [
+            'bundles' => [
+                \yii2\extensions\filepond\asset\FilePondAsset::class => ['minified' => true],
+            ],
+        ],
     ],
 ];
 ```
-
-`@app/node_modules` is equivalent only when the application's `basePath` is the Composer root. For the dedicated
-directory above, use `dirname(__DIR__) . '/runtime/frontend-assets'` instead. Adjust these paths when the configuration
-file or frontend manifest lives elsewhere. The asset bundles publish each package's `dist` files from `@npm`.
 
 ## Register the bootstrap
 
@@ -111,17 +61,43 @@ return [
 ];
 ```
 
-The bootstrap never overrides a `yii.filepond` translation source configured by the application.
+The bootstrap never overrides a `yii.filepond` translation source configured by the application. The category holds the
+crop editor labels and the `EncodedFileValidator` message. The widget and `EncodedFileValidator` need it; without it,
+both throw.
 
-## Load the assets from a CDN
+## Translations
 
-Set `cdn` on the widget to link FilePond, its plugins, and Cropper.js from `unpkg.com`, pinned to the versions installed
-under `@npm`. The local package manifests are required even in CDN mode:
+The widget loads the bundled FilePond locale closest to `Yii::$app->language`: the 25 upstream FilePond 5 locales, plus
+Russian and Armenian locales maintained by the package. Other languages use English. The crop editor labels and the
+validator message ship in the `yii.filepond` category for Armenian, Chinese, French, German, Polish, Portuguese,
+Russian, and Spanish. See [locale](configuration.md#locale) for the resolution rules and overrides.
+
+## Content Security Policy
+
+The widget registers its initialization script inline with `View::registerJs()` at `View::POS_END`, so a policy without
+`'unsafe-inline'` for scripts must allow Yii's inline scripts the way the application already does.
+
+FilePond reads files and transforms images in Web Workers. By default it creates them from `blob:` URLs, which needs
+`worker-src blob:`. Image previews and the crop editor display the selected files through `blob:` object URLs, so a
+policy that restricts `img-src` must also allow `blob:`, and the hosts of any poster URLs given in `entries`.
+
+Under a policy such as `worker-src 'self'`, point `workersUrl` at the published `workers` directory of the bundle
+instead:
 
 ```php
-echo \yii2\extensions\filepond\FilePond::widget(['name' => 'file', 'cdn' => true]);
+use yii2\extensions\filepond\asset\FilePondAsset;
+use yii2\extensions\filepond\FilePond;
+
+$bundle = FilePondAsset::register($this);
+
+echo FilePond::widget(
+    [
+        'name' => 'photo',
+        'workersUrl' => $bundle->baseUrl . '/workers',
+    ],
+);
 ```
 
-For application-wide CDN settings and precedence, see [asset delivery](configuration.md#asset-delivery).
+FilePond then loads `readFileWorker.js` and `transformImageWorker.js` from that URL.
 
 [Back to documentation](../README.md#documentation)

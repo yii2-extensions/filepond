@@ -1,6 +1,6 @@
 ---
 name: yii2-filepond-uploads
-description: Add or change FilePond upload inputs, Cropper.js image editing, and server validation, cropping and storage of encoded uploads in Yii2 applications using yii2-extensions/filepond. Not for multipart UploadedFile handling without FilePond, FilePond server process endpoints (the package provides none), or other FilePond wrappers.
+description: Add or change FilePond 5 upload inputs, Cropper.js crop editing, and server validation, cropping and storage of multipart or encoded uploads in Yii2 applications using yii2-extensions/filepond. Not for UploadedFile handling without the FilePond widget, FilePond server process endpoints (the package provides none), or other FilePond wrappers.
 license: BSD-3-Clause
 metadata:
   guide: https://yii2-framework.github.io/docs/extensions/filepond/
@@ -10,7 +10,9 @@ metadata:
 
 Use `yii2\extensions\filepond` for the widget and its server helpers. Match the application's installed package revision
 and form conventions. The package supports Yii2 `2.0.55` and `22.x`, and requires PHP 8.3 or later with `fileinfo`.
-Adding this skill does not install the PHP or frontend dependencies.
+Adding this skill does not install the package. Releases before `0.3.0` use FilePond 4 with plugin flags such as
+`allowImageEdit`; this skill describes `0.3.0` and later, so check the installed revision first and use its own guides
+and `UPGRADE.md` for older or newer releases.
 
 ## Read the relevant guide
 
@@ -28,10 +30,11 @@ Prefer matching supplied Markdown or checkout `docs/`. Otherwise fetch the pages
 the corresponding files at the resolved reference in <https://github.com/yii2-extensions/filepond>. If guides are
 unavailable or offline, inspect local source/PHPDoc and the changelog, and report the gap.
 
-- Setup and asset resolution: <https://yii2-framework.github.io/docs/extensions/filepond/installation/index.md>.
-- Option precedence, plugins, and editor:
+- Requirements, browser support, translations, and Content Security Policy:
+  <https://yii2-framework.github.io/docs/extensions/filepond/installation/index.md>.
+- Property reference, extensions, locale, styling, and the crop editor:
   <https://yii2-framework.github.io/docs/extensions/filepond/configuration/index.md>.
-- Request loading, validation, cropping, and storage:
+- Request loading, multipart and encoded submission, validation, cropping, and storage:
   <https://yii2-framework.github.io/docs/extensions/filepond/uploads/index.md>.
 - Widget recipes and individual helper demos:
   <https://yii2-framework.github.io/docs/extensions/filepond/examples/index.md>.
@@ -41,63 +44,78 @@ exception, inspect the relevant type/member and its PHPDoc in the resolved packa
 <https://yii2-framework.github.io/docs/llms.txt> only when the needed page is unknown. Do not infer a signature from
 another FilePond wrapper or copy a full API catalogue into the task.
 
-## Install consumer assets
+## Install and serve the assets
 
-Use the [installation guide](https://yii2-framework.github.io/docs/extensions/filepond/installation/index.md) for Foxy's
-native PHP setup, requirements, and lockfiles. The application must require and authorize Foxy and select its own
-manager; the extension's manager setting does not propagate to consumers.
+`composer require yii2-extensions/filepond` is the whole installation: `asset\FilePondAsset` publishes the prebuilt
+bundle in `src/asset/dist` (FilePond 5, its extensions, Cropper.js, and the runtime). Do not add Foxy, npm packages, or
+an `@npm` alias for this package. FilePond 5 needs a current browser (about Chrome 110, Firefox 115, Safari 16.4). Under
+a Content Security Policy it needs `worker-src blob:`, or `workersUrl` pointing at the published `workers` directory,
+and `img-src blob:` for previews and the crop editor. Keep npm only for FilePond package development.
 
-Native mode serves this extension's prebuilt assets without Node.js, but cannot run lifecycle scripts or provide
-executable links. Preserve a JavaScript manager when the application's build needs those features. Native mode owns its
-install directory; do not share it with another installer. Verify `@npm` against the actual install path in both Yii2
-versions; `@app/node_modules` assumes `basePath` is the Composer root and default frontend paths. Keep npm for FilePond
-package development with Vitest, Stryker, and esbuild.
-
-## Choose the widget and effective options
+## Choose the widget and its options
 
 - Use `FilePond::widget(['name' => ...])` for a plain input, or the application's active field with `FilePond::class`.
-  Let the active field derive the model input name; multiple inputs add the `[]` suffix.
-- Effective options merge translated labels, typed properties, then `config`. A `config` override also controls plugin
-  registration. JavaScript callbacks use `yii\web\JsExpression`.
-- `asset\Plugin::option()` maps the supported plugin flags; `allowMultiple` is a core option, not a plugin.
-  `allowImageEdit` loads Cropper.js and its adapter; configure `cropper` only while that option is effectively enabled.
-- For an editor that opens when adding an image, use `config['imageEditInstantEdit']`. Decide whether the saved image
-  uses client `allowImageTransform` or server `file\ImageCropper`; a preview alone does not transform uploaded bytes.
-- Preserve application bundle overrides; setting widget `cdn` does not replace an already configured delivery mode. CDN
-  delivery still reads the installed package manifests under `@npm` to pin versions.
+  Let the active field derive the model input name; `multiple` adds the `[]` suffix. The widget renders `<file-pond>`
+  around the input, and FilePond moves the input's `id` and `name` to it; `options['class']` goes on `<file-pond>`.
+- Typed properties install FilePond 5 extensions only when set: `acceptedFileTypes`, `minFileSize`/`maxFileSize`,
+  `minFiles`/`maxFiles`, `maxTotalFileSize`, `rename`, `imageTransform`, and `imageResolution`. `extensions` passes
+  options keyed by a supported extension name, merged last; JavaScript callbacks use `yii\web\JsExpression`. An
+  unsupported name throws in the browser, not in PHP.
+- `crop` enables the Cropper.js editor, opened from the edit button of an image preview; `cropAspectRatio` sets the
+  initial preset and `cropper` the presets, labels, and Cropper.js options. Both require `crop`. The editor only records
+  a rectangle; the server crops with `file\ImageCropper`. `imageTransform` re-encodes every image in the browser, so the
+  server then receives the transformed file without its original EXIF data.
+- `locale` overrides FilePond 5 locale keys, for example `descriptionBrowseDrop`, over the bundled locale that follows
+  `Yii::$app->language` (25 upstream locales plus `ru-ru` and `hy-am`, `en-gb` otherwise). The `yii.filepond` category
+  does not translate FilePond texts; set app-wide overrides with
+  `Yii::$container->set(FilePond::class, ['locale' => [...]])`. Style through CSS custom properties and `::part()` on
+  `<file-pond>`, not FilePond 4 `.filepond--*` classes.
+- `entries` seeds stored files as `{name, size, type, poster, value}`. A relative `poster` URL is made absolute; a URL
+  with a scheme, including a `data:` URI, is used as given. `value` is posted as a plain string while the entry stays in
+  the list. In single-file mode the user removes the kept file before choosing a new one.
 
 ## Receive, validate, and save
 
-The normal form workflow keeps File Encode enabled and submits base64 JSON in the model attribute. Use `Model::load()`
-on POST, then `validator\EncodedFileValidator`, then `file\EncodedFile::fromInput()` and `file\FileSaver`. Save only
-after successful server validation. These encoded fields are not PHP `UploadedFile` instances. Match client size/count
-feedback with server limits and reject malformed input.
+Multipart is the default: the form needs `enctype="multipart/form-data"`, the files arrive as `UploadedFile`, and the
+crop rectangle arrives as JSON in a hidden input named `<name>_crop` (for example `Model[avatar_crop]`) or
+`cropInputName`. Validate the uploads with Yii's `file` or `image` validator; its client-side check works on the widget
+but counts only new files, so a rule for a field with a kept entry must allow empty input (no `skipOnEmpty: false`).
+Then build `file\EncodedFile` objects with `EncodedFile::fromUploadedFiles($uploads, $cropJson)`, which matches each
+crop by client name and size, and pass them to `ImageCropper` and `file\FileSaver`.
 
-MIME validation detects decoded bytes with `finfo`; client `type` and client extension are not proof of content. Use
-explicit allowed MIME types, especially raster types for publicly served images. Account for base64 overhead in the
-whole request limit; retain decoded size/count limits in the model.
+With `encoded`, each new file is posted as a JSON string `{name, type, data, metadata}` in the model attribute, with the
+crop in `metadata.crop`. Use `Model::load()`, `validator\EncodedFileValidator`, then `EncodedFile::fromInput()`. These
+fields are not `UploadedFile` instances. Account for base64 overhead in the request limit; retain decoded size/count
+limits in the model.
 
-When cropping on the server, disable client Image Transform, validate the original, then use the editor's
-`metadata.crop.rect`. `ImageCropper` requires `gd` and may return the original when no rectangle exists. Do not reapply
-an original crop rectangle to bytes already transformed by the browser. Validate any application requirement on the
-resulting dimensions, type, or size before saving.
+Save only after successful server validation. Client checks are feedback; MIME types must be checked on the bytes (Yii's
+validators and `EncodedFileValidator` use `finfo`). Use explicit raster MIME types for publicly served images: `image/*`
+admits SVG. Catch `InvalidArgumentException` from a malformed payload or crop field and `RuntimeException` from reading,
+cropping, or writing.
 
-`FileSaver` returns a filesystem path and derives its extension from detected content. Choose a server-controlled base
-name and handle write failures. Keep private files outside the web root; associate the generated identifier with the
-authorized application record before reporting success. An existing `type: 'local'` item submits its `source` identifier
-rather than new encoded bytes. For optional replacement, resolve the current identifier from the authorized record and
-normalize only its exact match to an empty upload before encoded validation. Validate all other values normally; do not
-ignore arbitrary non-JSON input. Missing upload input is not a deletion instruction.
+`ImageCropper` requires `gd` and returns the original when no rectangle exists. Validate any application requirement on
+the resulting dimensions, type, or size before saving. `FileSaver` returns a filesystem path and derives its extension
+from detected content. Choose a server-controlled base name and handle write failures. Keep private files outside the
+web root; associate the generated identifier with the authorized application record before reporting success.
+
+Kept seeded entries post their `value` string. In multipart mode read it from the loaded attribute before replacing the
+attribute with the upload; in encoded mode set `EncodedFileValidator::$allowValues` and split with
+`EncodedFile::partition()`. Accept a kept value only when it matches an identifier of the authorized record; never use
+it as a path. A missing upload is not a deletion instruction.
 
 ## Intended behavior
 
 These look like bugs and are package contracts; do not "fix" them in package or application code:
 
 - `EncodedFileValidator::$maxFiles` defaults to `1`, while the widget's `maxFiles` defaults to no limit. A multiple
-  input fails validation on its second file until the validator's limit is raised.
+  input fails validation on its second file until the validator's limit is raised. With `allowValues`, kept values count
+  toward that limit.
 - `extensions` is checked against the client file name and `mimeTypes` against the decoded bytes, so PNG bytes named
-  `a.jpg` fail an `extensions => ['png']` rule. A value that is not File Encode JSON, such as a stored identifier, fails
-  with the payload message.
+  `a.jpg` fail an `extensions => ['png']` rule. Without `allowValues`, a value that is not an encoded JSON payload, such
+  as a kept entry's stored identifier, fails with the payload message.
+- `EncodedFile::fromUploadedFiles()` ignores crop entries without a matching upload, such as those of kept files, and
+  throws `InvalidArgumentException` for an upload with a PHP upload error.
+- `encoded` defaults to `false`: without `multipart/form-data` on the form, a multipart widget posts no file.
 - `EncodedFile::fromInput()` returns no files for `null`, `''` or `[]`, and skips empty entries in a list.
 - `FileSaver::save()` replaces an existing file at the same path. The base name keeps only `[A-Za-z0-9_-]`
   (`my file.tar.png` becomes `my-file-tar.png`) and the extension follows the detected content. `saveAll()` adds `-1`,
@@ -105,16 +123,19 @@ These look like bugs and are package contracts; do not "fix" them in package or 
 - `ImageCropper` has no default limits: pass positive `maxPixels`, `maxDimension` and `maxInputBytes`. A rectangle
   outside the image is clamped to at least one edge pixel. Formats other than GIF, JPEG, PNG and WebP are re-encoded as
   PNG with a `.png` name.
-- Widget labels and validator messages use the `yii.filepond` category. The package `Bootstrap` registers it through
-  Composer `extra.bootstrap` unless the application already configures it; an application that does not load
-  `@vendor/yiisoft/extensions.php` must register the category, or creating `EncodedFileValidator` throws.
+- Crop editor labels and the `EncodedFileValidator` message use the `yii.filepond` category. The package `Bootstrap`
+  registers it through Composer `extra.bootstrap` unless the application already configures it; an application that does
+  not load `@vendor/yiisoft/extensions.php` must register the category, or the widget and `EncodedFileValidator` throw.
 
-The asset base classes, the bundles under `asset\plugin` and `exception\Message` support the widget and helpers; read
-their PHPDoc only when overriding a bundle or matching an error message.
+`asset\FilePondAsset`, `i18n\FilePondLocale` and `exception\Message` support the widget and helpers; read their PHPDoc
+only when overriding the bundle (`minified`), resolving or loading the bundled locale (`FilePondLocale::resolve()`,
+`load()`), or matching an error message. The JavaScript runtime is `window.yii2FilePond` with `create(id, config)`,
+`get(id)` returning the `<file-pond>` element, and `destroy(id)`.
 
 ## Verify the requested behavior
 
-Check effective options and plugin selection, not just the rendered preview. Verify an empty/invalid submission writes
-nothing and a valid request reaches the expected storage path. For crop changes, inspect saved image dimensions
-separately for client and server modes. Run the application's applicable checks and report skipped checks or missing
-dependencies. Preserve the project's access rules and CSRF handling while integrating the form.
+Check the rendered `yii2FilePond.create()` configuration (its `extensions` and `cropper`), not just the preview. Verify
+an empty/invalid submission writes nothing and a valid request reaches the expected storage path. For crop changes,
+inspect saved image dimensions with and without a crop, in the submission mode the form uses. Run the application's
+applicable checks and report skipped checks or missing dependencies. Preserve the project's access rules and CSRF
+handling while integrating the form.

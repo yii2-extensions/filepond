@@ -1,88 +1,349 @@
 /**
- * Widget runtime for yii2-extensions/filepond.
+ * FilePond 5 runtime for yii2-extensions/filepond.
  *
- * Registers FilePond plugins once per page and keeps one FilePond instance per input id, so several widgets can
- * coexist on the same page with independent options.
+ * `tools/build-assets.mjs` bundles this module, FilePond, Cropper.js and the cropper extension into one script that
+ * adds only `window.yii2FilePond`. The server renders `<file-pond><input type="file" id="..."></file-pond>` and calls
+ * `yii2FilePond.create(id, config)`. The runtime defines the `<file-pond>` element once and configures each element on
+ * its own: extensions from an explicit registry, the entry template, the locale, seeded entries, encoded submission,
+ * the crop companion field and the `files` list read by Yii's client-side file validation.
  */
-(function (window, document) {
-  'use strict';
+import { createExtension, defineFilePond } from 'filepond';
+import { DataURLStore } from 'filepond/extensions/data-url-store.js';
+import { FileExtensionValidator } from 'filepond/extensions/file-extension-validator.js';
+import { FileMimeTypeValidator } from 'filepond/extensions/file-mime-type-validator.js';
+import { FileNameTransform } from 'filepond/extensions/file-name-transform.js';
+import { FileSizeValidator } from 'filepond/extensions/file-size-validator.js';
+import { ImageBitmapTransform } from 'filepond/extensions/image-bitmap-transform.js';
+import { ListCountValidator } from 'filepond/extensions/list-count-validator.js';
+import { ListSizeValidator } from 'filepond/extensions/list-size-validator.js';
+import { MediaResolutionValidator } from 'filepond/extensions/media-resolution-validator.js';
+import { locale as defaultLocale } from 'filepond/locales/en-gb.js';
+import { appendEntryImageView, createFilePondEntryList, withNodeTree } from 'filepond/templates';
+import { CropperTransform } from '../cropper/filepond-cropper.js';
 
-  const registeredPlugins = new Set();
-  const ponds = new Map();
-  const runtime = window.yii2FilePond || {};
+/**
+ * Extensions that `config.extensions` may name, keyed by FilePond extension name.
+ */
+export const EXTENSIONS = Object.freeze({
+  FileExtensionValidator,
+  FileMimeTypeValidator,
+  FileNameTransform,
+  FileSizeValidator,
+  ImageBitmapTransform,
+  ListCountValidator,
+  ListSizeValidator,
+  MediaResolutionValidator,
+});
 
-  function registerPlugins(names) {
-    names.forEach((name) => {
-      if (registeredPlugins.has(name)) {
-        return;
-      }
+/**
+ * View extension that mirrors the crop of each entry into a companion field as JSON `[{ name, size, crop }]`, so a
+ * multipart submission can match crops to uploaded files by name and size. The field is empty when nothing is cropped.
+ * Prop: `element`, the companion field.
+ */
+export const CropFieldSync = createExtension({
+  name: 'CropFieldSync',
+  type: 'view',
+  props: {},
+  factory: ({ props }, { on }) => ({
+    destroy: on('updateEntries', (entries) => {
+      const crops = entries
+        .filter((entry) => entry.state.crop)
+        .map(({ name, size, state }) => ({ name, size, crop: state.crop }));
 
-      const plugin = window[name];
+      props.element.value = crops.length > 0 ? JSON.stringify(crops) : '';
+    }),
+  }),
+});
 
-      if (plugin === undefined) {
-        throw new Error(`FilePond plugin "${name}" is not loaded.`);
-      }
+const instances = new Map();
+const snapshots = new Map();
+const restoredClasses = new WeakMap();
+let defined = false;
 
-      window.FilePond.registerPlugin(plugin);
-      registeredPlugins.add(name);
-    });
+/**
+ * Maps an entry stored by `DataURLStore` to the posted value of encoded mode: the FilePond 4 File Encode shape
+ * `{ name, type, data, metadata }` with the base64 payload without its `data:` prefix and the crop in `metadata`.
+ * Values that are not data URLs, such as the stored value of a seeded entry, are posted unchanged.
+ *
+ * @param {Object} entry FilePond entry.
+ * @returns {*} Value to post for the entry.
+ */
+export function toEncodedValue(entry) {
+  const { crop, value } = entry.state;
+
+  if (typeof value !== 'string' || !value.startsWith('data:')) {
+    return value;
   }
 
-  /**
-   * Creates a FilePond instance on the input with the given id.
-   *
-   * @param {string} id Input element id.
-   * @param {string[]} plugins Global plugin identifiers to register before creation.
-   * @param {Object} options FilePond instance options.
-   * @returns {Object} FilePond instance.
-   */
-  runtime.create = function (id, plugins, options) {
-    let input = document.getElementById(id);
+  return {
+    name: entry.name,
+    type: entry.type,
+    data: value.slice(value.indexOf(',') + 1),
+    metadata: crop ? { crop } : {},
+  };
+}
 
-    if (input === null) {
-      throw new Error(`FilePond input "${id}" was not found.`);
+/**
+ * Store nodes of the entry template removed in encoded mode: the state indicator with its undo button and the
+ * "upload complete / tap to undo" texts of the entry info.
+ */
+export const STORE_NODES = Object.freeze(['entry-store-state', 'file-store-spring']);
+
+/**
+ * Creates the entry list template: the default list plus the image view with its edit button. Encoded mode drops the
+ * {@link STORE_NODES}, because storing, "upload complete" and undo do not apply to a value posted with the form.
+ *
+ * @param {boolean} encoded Whether the element posts encoded values.
+ * @returns {Array} Entry list template.
+ */
+export function createTemplate(encoded) {
+  const template = appendEntryImageView(createFilePondEntryList(), { enableReset: false });
+
+  if (encoded) {
+    STORE_NODES.forEach((key) => withNodeTree(template).remove(key));
+  }
+
+  return template;
+}
+
+/**
+ * Converts a seeded file `{ name, size, type, poster, value }` into a FilePond entry that posts `value` and shows
+ * `poster` (an absolute URL) as its image.
+ *
+ * @param {Object} file Seeded file.
+ * @returns {Object} FilePond entry.
+ */
+export function toEntry({ poster, value, ...file }) {
+  const entry = { ...file, state: { value } };
+
+  if (poster) {
+    entry.extensionState = { EntryListView: { poster } };
+  }
+
+  return entry;
+}
+
+/**
+ * Resolves the extension list of an element: the configured registry extensions in configuration order, then the
+ * cropper (after every configured transform, so it edits the transformed file), the crop field and the encoded store.
+ *
+ * @param {Object} config Widget configuration.
+ * @returns {Array} Extension tuples for the `extensions` property.
+ * @throws {Error} When an extension is not in the registry or the crop field does not exist.
+ */
+export function createExtensions(config) {
+  const { cropper, encoded, extensions } = config;
+  const list = Object.entries(extensions ?? {}).map(([name, options]) => {
+    if (!Object.hasOwn(EXTENSIONS, name)) {
+      throw new Error(`FilePond extension "${name}" is not supported.`);
     }
 
-    registerPlugins(plugins);
-    runtime.destroy(id);
-    input = document.getElementById(id);
+    return [EXTENSIONS[name], options];
+  });
 
-    const pond = window.FilePond.create(input, options);
+  if (cropper) {
+    const { inputId, ...options } = cropper;
 
-    ponds.set(id, pond);
+    list.push([CropperTransform, options]);
 
-    return pond;
-  };
+    if (inputId) {
+      const element = document.getElementById(inputId);
 
-  /**
-   * Returns the FilePond instance created for the given input id, or `null`.
-   *
-   * @param {string} id Input element id.
-   * @returns {Object|null} FilePond instance.
-   */
-  runtime.get = function (id) {
-    return ponds.get(id) || null;
-  };
+      if (element === null) {
+        throw new Error(`FilePond crop input "${inputId}" was not found.`);
+      }
 
-  /**
-   * Destroys the FilePond instance created for the given input id.
-   *
-   * @param {string} id Input element id.
-   * @returns {boolean} Whether an instance was destroyed.
-   */
-  runtime.destroy = function (id) {
-    const pond = ponds.get(id);
-
-    if (pond === undefined) {
-      return false;
+      list.push([CropFieldSync, { element }]);
     }
+  }
 
-    pond.destroy();
-    window.FilePond.destroy(pond.element);
-    ponds.delete(id);
+  if (encoded === true) {
+    list.push([DataURLStore, { shouldStore: () => true }]);
+  }
 
-    return true;
-  };
+  return list;
+}
 
-  window.yii2FilePond = runtime;
-})(window, document);
+/**
+ * Returns the files that the entries hold, in list order, as a `FileList`. Seeded entries, which post a stored value
+ * instead of a file, are left out.
+ *
+ * @param {Array} entries FilePond entries.
+ * @returns {FileList} Files of the entries.
+ */
+export function toFileList(entries) {
+  const transfer = new DataTransfer();
+
+  entries.forEach(({ file }) => {
+    if (file instanceof File) {
+      transfer.items.add(file);
+    }
+  });
+
+  return transfer.files;
+}
+
+/**
+ * Gives the element the `files` list of a file input, so Yii's client-side `file` and `image` validators, which read
+ * `files` from the input of the attribute, validate the files of the current entries.
+ */
+function exposeFiles(element) {
+  Object.defineProperty(element, 'files', { get: () => toFileList(element.currentEntries) });
+}
+
+function rebuildInput(element) {
+  const input = document.createElement('input');
+
+  input.type = 'file';
+
+  for (const name of ['id', 'name', 'accept', 'required', 'disabled']) {
+    if (element.hasAttribute(name)) {
+      input.setAttribute(name, element.getAttribute(name));
+    }
+  }
+
+  input.multiple = element.multiple;
+
+  return input;
+}
+
+function wrap(input) {
+  const element = document.createElement('file-pond');
+  const { nextSibling, parentNode } = input;
+
+  element.className = restoredClasses.get(input) ?? 'filepond';
+  element.append(input);
+  parentNode.insertBefore(element, nextSibling);
+
+  return element;
+}
+
+function mount(id) {
+  const target = document.getElementById(id);
+
+  if (target === null) {
+    throw new Error(`FilePond input "${id}" was not found.`);
+  }
+
+  if (target.localName === 'file-pond') {
+    return { element: target, input: snapshots.get(id) ?? rebuildInput(target) };
+  }
+
+  if (!target.matches('input[type="file"]')) {
+    throw new Error(`Element "${id}" is not a file input.`);
+  }
+
+  const input = target.cloneNode();
+
+  return { element: target.closest('file-pond') ?? wrap(target), input };
+}
+
+function define() {
+  if (defined) {
+    return;
+  }
+
+  document.querySelectorAll('file-pond > input[type="file"][id]').forEach((input) => {
+    snapshots.set(input.id, input.cloneNode());
+  });
+  defineFilePond({});
+  defined = true;
+}
+
+/**
+ * Sets the locale and keeps it readable: FilePond 5.0 (still in 5.0.6) declares a `locale` setter without a getter, so
+ * reading `element.locale` returns `undefined`, also inside FilePond. The element gets an own accessor that returns the
+ * stored object and forwards writes to the FilePond setter.
+ */
+function setLocale(element, locale) {
+  let current = locale;
+
+  Object.defineProperty(element, 'locale', {
+    get: () => current,
+    set(value) {
+      current = value;
+      Reflect.set(Object.getPrototypeOf(element), 'locale', value, element);
+    },
+  });
+
+  element.locale = locale;
+}
+
+function configure(element, config, extensions) {
+  const encoded = config.encoded === true;
+
+  element.extensions = extensions;
+  element.EntryListView = { template: createTemplate(encoded) };
+
+  if (encoded) {
+    element.ValueCallbackStore = { entryToValue: toEncodedValue };
+  }
+
+  if (config.workersUrl) {
+    element.workersURL = config.workersUrl.replace(/\/+$/, '');
+  }
+
+  exposeFiles(element);
+  element.noAttribution = config.noAttribution === true;
+  setLocale(element, config.locale ?? defaultLocale);
+  element.entries = (config.entries ?? []).map(toEntry);
+}
+
+/**
+ * Returns the `<file-pond>` element created for the given input id, or `null`.
+ *
+ * @param {string} id Input id.
+ * @returns {HTMLElement|null} FilePond element.
+ */
+export function get(id) {
+  return instances.get(id)?.element ?? null;
+}
+
+/**
+ * Destroys the instance created for the given input id: the `<file-pond>` element is replaced by a clone of the
+ * original input, which FilePond had removed, and FilePond tears down the element's extensions.
+ *
+ * @param {string} id Input id.
+ * @returns {boolean} Whether an instance was destroyed.
+ */
+export function destroy(id) {
+  const instance = instances.get(id);
+
+  if (instance === undefined) {
+    return false;
+  }
+
+  instances.delete(id);
+  restoredClasses.set(instance.input, instance.element.className);
+  instance.element.replaceWith(instance.input);
+
+  return true;
+}
+
+/**
+ * Creates or replaces the FilePond instance of an input.
+ *
+ * The input may be wrapped in `<file-pond>` by the server or bare, in which case it is wrapped. Configuration keys:
+ * `extensions` (`{ name: options }` from the registry), `cropper` (`CropperTransform` props plus `inputId` of the crop
+ * field), `encoded`, `entries`, `locale`, `noAttribution` and `workersUrl`.
+ *
+ * @param {string} id Input id.
+ * @param {Object} [config] Widget configuration.
+ * @returns {HTMLElement} FilePond element.
+ * @throws {Error} When the input, an extension or the crop field cannot be resolved.
+ */
+export function create(id, config = {}) {
+  const extensions = createExtensions(config);
+
+  destroy(id);
+
+  const { element, input } = mount(id);
+
+  define();
+  configure(element, config, extensions);
+  instances.set(id, { element, input });
+
+  return element;
+}
+
+window.yii2FilePond = { create, destroy, get };
