@@ -270,7 +270,9 @@ final class FilePond extends InputWidget
     {
         $options = array_filter($options, static fn(mixed $value): bool => $value !== null);
 
-        return $options === [] ? null : $options;
+        return $options === []
+            ? null
+            : $options;
     }
 
     /**
@@ -311,7 +313,9 @@ final class FilePond extends InputWidget
             $name = substr($name, 0, -2);
         }
 
-        return str_ends_with($name, ']') ? substr($name, 0, -1) . '_crop]' : "{$name}_crop";
+        return str_ends_with($name, ']')
+            ? substr($name, 0, -1) . '_crop]'
+            : "{$name}_crop";
     }
 
     /**
@@ -402,7 +406,9 @@ final class FilePond extends InputWidget
             $extensions[$name] = is_array($options) ? array_replace($derived[$name] ?? [], $options) : $options;
         }
 
-        return $extensions === [] ? new stdClass() : array_map(self::object(...), $extensions);
+        return $extensions === []
+            ? new stdClass()
+            : array_map(self::object(...), $extensions);
     }
 
     /**
@@ -416,7 +422,9 @@ final class FilePond extends InputWidget
             return Html::getInputName($this->model, $this->attribute);
         }
 
-        return is_string($this->name) ? $this->name : '';
+        return is_string($this->name)
+            ? $this->name
+            : '';
     }
 
     /**
@@ -428,7 +436,10 @@ final class FilePond extends InputWidget
      */
     private function getLocale(): array
     {
-        return [...FilePondLocale::load(Yii::$app->language), ...$this->locale];
+        return [
+            ...FilePondLocale::load(Yii::$app->language),
+            ...$this->locale,
+        ];
     }
 
     /**
@@ -440,7 +451,9 @@ final class FilePond extends InputWidget
      */
     private static function object(mixed $value): mixed
     {
-        return $value === [] ? new stdClass() : $value;
+        return $value === []
+            ? new stdClass()
+            : $value;
     }
 
     /**

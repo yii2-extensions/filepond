@@ -62,6 +62,9 @@ A validator or transform is installed only when its property is set: `null` limi
 omit it. FilePond's default extensions, which include `FileMimeTypeValidator` and `FileExtensionValidator` reading the
 `accept` attribute, are always present.
 
+`minFiles` and `maxFiles` count kept entries and new files. `minFiles` applies from the start: a list with fewer
+entries, including an empty list the user never touched, blocks form submission even without `required`.
+
 `imageTransform` re-encodes every image in the browser before it is posted, for example
 `['width' => 1600, 'type' => 'image/webp']`, so the server no longer receives the original file or its EXIF data.
 `imageResolution` rejects images outside `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `minResolution`,
@@ -100,10 +103,12 @@ where `aspectRatio` is the active preset as width divided by height, or `null` f
 editor restores the rectangle and its preset.
 
 - In multipart mode the widget renders a hidden input whose value is a JSON array of `{name, size, crop}` objects, one
-  per cropped entry. Its name derives from the input name: `avatar` becomes `avatar_crop` and `Upload[avatar]` becomes
-  `Upload[avatar_crop]` (also for `multiple` inputs). Set `cropInputName` to choose another name, for example a model
-  attribute: `Html::getInputName($model, 'avatarCrop')`. `EncodedFile::fromUploadedFiles()` matches each crop to its
-  upload by client name and size.
+  per new file in list order, which is the upload order, with `crop` set to `null` for a file that was not cropped. Kept
+  entries are not listed, and the value stays empty while no file is cropped. Its name derives from the input name:
+  `avatar` becomes `avatar_crop` and `Upload[avatar]` becomes `Upload[avatar_crop]` (also for `multiple` inputs). Set
+  `cropInputName` to choose another name, for example a model attribute: `Html::getInputName($model, 'avatarCrop')`.
+  `EncodedFile::fromUploadedFiles()` gives each upload the next unused object with the same client name and size, so two
+  uploads that share both keep their own crop.
 - In encoded mode the crop state travels in the payload's `metadata.crop`, and no hidden input is rendered.
 
 `ImageCropper` applies the rectangle on the server.

@@ -150,11 +150,11 @@ final class AvatarController extends Controller
 
 `Model::load()` assigns the crop field; `UploadedFile::getInstance()` then replaces the posted `avatar` value with the
 upload. The required validator guarantees one valid upload before it is used. `EncodedFile::fromUploadedFiles()` reads
-the temporary file and attaches the crop whose client name and size match the upload; it throws
-`InvalidArgumentException` for a malformed crop field. `ImageCropper::crop()` returns the file unchanged when the user
-did not crop it. `FileSaver` creates the target directory and derives the extension from the detected MIME type. Passing
-a generated base name avoids using the client name as the stored identifier; saving to the same path would replace the
-file.
+the temporary file and attaches its crop from the crop field, which lists every new file in upload order with its `crop`
+or `null`, matched by client name and size; it throws `InvalidArgumentException` for a malformed crop field.
+`ImageCropper::crop()` returns the file unchanged when the user did not crop it. `FileSaver` creates the target
+directory and derives the extension from the detected MIME type. Passing a generated base name avoids using the client
+name as the stored identifier; saving to the same path would replace the file.
 
 In a profile application, persist the returned path or storage identifier against the authenticated user's record before
 redirecting. Handle any database failure and remove the new file if the record cannot be saved; keep the previous avatar

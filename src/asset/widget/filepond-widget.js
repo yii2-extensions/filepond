@@ -36,9 +36,18 @@ export const EXTENSIONS = Object.freeze({
 });
 
 /**
- * View extension that mirrors the crop of each entry into a companion field as JSON `[{ name, size, crop }]`, so a
- * multipart submission can match crops to uploaded files by name and size. The field is empty when nothing is cropped.
- * Prop: `element`, the companion field.
+ * Whether an entry holds a `File`, which a multipart submission posts; seeded entries hold none.
+ */
+function holdsFile(entry) {
+  return entry.file instanceof File;
+}
+
+/**
+ * View extension that mirrors the crops into a companion field as JSON `[{ name, size, crop }]`, with one item per
+ * entry that holds a `File`, in list order, which is the order of the files in the multipart submission; `crop` is
+ * `null` for an uncropped file. Seeded entries, which post a stored value instead of a file, are left out. Listing
+ * every file lets the server match crops to uploads in order even when two uploads share a name and size. The field
+ * is empty when nothing is cropped. Prop: `element`, the companion field.
  */
 export const CropFieldSync = createExtension({
   name: 'CropFieldSync',
@@ -46,11 +55,11 @@ export const CropFieldSync = createExtension({
   props: {},
   factory: ({ props }, { on }) => ({
     destroy: on('updateEntries', (entries) => {
-      const crops = entries
-        .filter((entry) => entry.state.crop)
-        .map(({ name, size, state }) => ({ name, size, crop: state.crop }));
+      const files = entries.filter(holdsFile);
 
-      props.element.value = crops.length > 0 ? JSON.stringify(crops) : '';
+      props.element.value = files.some((entry) => entry.state.crop)
+        ? JSON.stringify(files.map(({ name, size, state }) => ({ name, size, crop: state.crop ?? null })))
+        : '';
     }),
   }),
 });
@@ -174,11 +183,7 @@ export function createExtensions(config) {
 export function toFileList(entries) {
   const transfer = new DataTransfer();
 
-  entries.forEach(({ file }) => {
-    if (file instanceof File) {
-      transfer.items.add(file);
-    }
-  });
+  entries.filter(holdsFile).forEach(({ file }) => transfer.items.add(file));
 
   return transfer.files;
 }

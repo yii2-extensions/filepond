@@ -2,12 +2,14 @@
  * Browser smoke test of the built bundle (`src/asset/dist/yii2-filepond.min.js`) in headless Chromium.
  *
  * Serves `tests/browser/fixture.html` (the markup the widget renders) with `php -S`, whose router serves the bundled
- * PHP locales as JSON under `/locale/<code>` and echoes submitted forms as JSON, then adds files, edits a crop and submits in multipart and encoded mode. Run with
- * `npm run test:browser` after `npm run build`. The Chromium binary is `CHROMIUM_PATH`, the Playwright browser when
- * installed, or `/usr/bin/chromium`.
+ * PHP locales as JSON under `/locale/<code>` and echoes submitted forms as JSON, together with the result of
+ * `EncodedFile::fromUploadedFiles()` for every multipart field posted with its crop field. The tests add files, edit
+ * crops and submit in multipart and encoded mode. Run with `npm run test:browser` after `npm run build`. The Chromium
+ * binary is `CHROMIUM_PATH`, the Playwright browser when installed, or `/usr/bin/chromium`.
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -41,8 +43,28 @@ foreach ($files as &$file) {
     $file['tmp_name'] = $sizes($file['tmp_name']);
 }
 
+require $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
+require $_SERVER['DOCUMENT_ROOT'] . '/vendor/yiisoft/yii2/Yii.php';
+
+$crops = [];
+
+foreach ($_POST as $form => $fields) {
+    foreach (is_array($fields) ? $fields : [] as $key => $cropJson) {
+        if (is_string($cropJson) && str_ends_with($key, '_crop')) {
+            $name = $form . '[' . substr($key, 0, -5) . ']';
+            $crops[$name] = array_map(
+                static fn ($file) => ['md5' => md5($file->getData()), 'rect' => $file->getCropRectangle()],
+                yii2\\extensions\\filepond\\file\\EncodedFile::fromUploadedFiles(
+                    yii\\web\\UploadedFile::getInstancesByName($name),
+                    $cropJson,
+                ),
+            );
+        }
+    }
+}
+
 header('Content-Type: application/json');
-echo json_encode(['post' => $_POST, 'files' => $files]);
+echo json_encode(['post' => $_POST, 'files' => $files, 'crops' => $crops]);
 `;
 
 let browser;
@@ -115,6 +137,18 @@ async function createImage(name, width, height) {
   return { name, mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') };
 }
 
+/**
+ * Returns a copy of a file payload with one marker byte after the PNG end chunk, which decoders ignore, so two copies
+ * with different markers share name and size but not content.
+ */
+function withMarker(file, marker) {
+  return { ...file, buffer: Buffer.concat([file.buffer, Buffer.from(marker)]) };
+}
+
+function md5(buffer) {
+  return createHash('md5').update(buffer).digest('hex');
+}
+
 async function addFiles(id, files) {
   await page.setInputFiles(`file-pond#${id} input[type="file"]`, files);
 }
@@ -130,14 +164,23 @@ async function waitForEntries(id, count) {
   );
 }
 
-async function openEditor(id) {
-  await page.locator(`file-pond#${id} [part~="media-button-edit"]`).first().click();
+async function openEditor(id, index = 0) {
+  // FilePond renders the image view of an entry only once it is in the viewport.
+  await page.locator(`file-pond#${id}`).scrollIntoViewIfNeeded();
+  await page.locator(`file-pond#${id} [part~="media-button-edit"]`).nth(index).click();
   await page.locator('dialog.yii2-filepond-cropper[open]').waitFor();
   await page.waitForFunction(() => {
     const image = document.querySelector('dialog.yii2-filepond-cropper cropper-image')?.$image;
 
     return image?.complete === true && image.naturalWidth > 0;
   });
+}
+
+async function waitForPostedFiles(formId, field, count) {
+  await page.waitForFunction(
+    ([form, name, expected]) => new FormData(document.getElementById(form)).getAll(name).length === expected,
+    [formId, field, count],
+  );
 }
 
 async function submit(formId) {
@@ -178,10 +221,10 @@ describe('yii2-filepond bundle', () => {
     await page.waitForFunction(() => window.ready === true);
   });
 
-  test('adds only the runtime global and mounts both elements', async () => {
+  test('adds only the runtime global and mounts every element', async () => {
     const state = await page.evaluate(() => ({
       globals: window.globalsAdded,
-      hosts: ['upload-file', 'upload-files'].map((id) => {
+      hosts: ['upload-file', 'upload-files', 'upload-photos', 'upload-documents'].map((id) => {
         const element = document.getElementById(id);
 
         return {
@@ -200,6 +243,8 @@ describe('yii2-filepond bundle', () => {
     assert.deepEqual(state.hosts, [
       { className: 'filepond custom-host', name: 'Upload[file]', sameAsGet: true, tag: 'file-pond' },
       { className: 'filepond', name: 'Upload[files][]', sameAsGet: true, tag: 'file-pond' },
+      { className: 'filepond', name: 'Upload[photos][]', sameAsGet: true, tag: 'file-pond' },
+      { className: 'filepond', name: 'Upload[documents][]', sameAsGet: true, tag: 'file-pond' },
     ]);
     assert.equal(state.inputsLeft, 0);
     assert.match(state.localeKey, /explora/);
@@ -255,6 +300,189 @@ describe('yii2-filepond bundle', () => {
     assert.deepEqual(echo.files.Upload.type, { file: 'image/png' });
     assert.deepEqual(echo.files.Upload.tmp_name, { file: image.buffer.length });
     assert.deepEqual(JSON.parse(echo.post.Upload.file_crop), [field]);
+    assert.deepEqual(errors, []);
+  });
+
+  test('lists every new file in the crop field so the server crops the right duplicate', async () => {
+    const image = await createImage('photo.png', 300, 200);
+    const first = withMarker(image, '1');
+    const second = withMarker(image, '2');
+
+    await addFiles('upload-photos', [first, second]);
+    await waitForEntries('upload-photos', 2);
+    await waitForValid('upload-photos');
+    await waitForPostedFiles('gallery', 'Upload[photos][]', 2);
+    await openEditor('upload-photos', 1);
+    await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__ratio', { hasText: '1:1' }).click();
+    await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__button--primary').click();
+    await page.locator('dialog.yii2-filepond-cropper').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.getElementById('upload-photos-crop').value !== '');
+
+    const field = JSON.parse(await page.inputValue('#upload-photos-crop'));
+    const entries = await page.evaluate(
+      () => document.getElementById('upload-photos').currentEntries.map((entry) => entry.state.crop ?? null),
+    );
+
+    assert.deepEqual(field.map(({ name, size }) => [name, size]), [
+      ['photo.png', first.buffer.length],
+      ['photo.png', second.buffer.length],
+    ]);
+    assert.equal(field[0].crop, null, 'The first file is not cropped.');
+    assert.equal(field[1].crop.aspectRatio, 1);
+    assert.deepEqual(entries, [null, field[1].crop], 'The field follows the entries.');
+
+    await waitForValid('upload-photos');
+
+    const echo = await submit('gallery');
+    const { rect } = field[1].crop;
+
+    assert.deepEqual(JSON.parse(echo.post.Upload.photos_crop), field);
+    assert.deepEqual(echo.files.Upload.name, { photos: ['photo.png', 'photo.png'] });
+    assert.deepEqual(echo.crops['Upload[photos]'], [
+      { md5: md5(first.buffer), rect: null },
+      {
+        md5: md5(second.buffer),
+        rect: {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        },
+      },
+    ]);
+    assert.deepEqual(errors, []);
+  });
+
+  test('posts new files and their crops in the order of the entries', async () => {
+    const files = [
+      await createImage('a.png', 30, 20),
+      await createImage('b.png', 40, 20),
+      await createImage('c.png', 50, 20),
+    ];
+
+    await addFiles('upload-photos', files);
+    await waitForEntries('upload-photos', 3);
+    await waitForValid('upload-photos');
+    await openEditor('upload-photos', 0);
+    await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__button--primary').click();
+    await page.locator('dialog.yii2-filepond-cropper').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.getElementById('upload-photos-crop').value !== '');
+    await page.evaluate(() => {
+      document.getElementById('upload-photos').sortEntries((left, right) => right.name.localeCompare(left.name));
+    });
+    await page.waitForFunction(() => {
+      const field = JSON.parse(document.getElementById('upload-photos-crop').value);
+      const posted = new FormData(document.getElementById('gallery')).getAll('Upload[photos][]');
+
+      return [field, posted].every((list) => list.map(({ name }) => name).join() === 'c.png,b.png,a.png');
+    });
+
+    const order = await page.evaluate(
+      () => document.getElementById('upload-photos').currentEntries.map((entry) => entry.name),
+    );
+    const field = JSON.parse(await page.inputValue('#upload-photos-crop'));
+
+    await waitForValid('upload-photos');
+
+    const echo = await submit('gallery');
+
+    assert.deepEqual(order, ['c.png', 'b.png', 'a.png'], 'The entries are reordered.');
+    assert.deepEqual(echo.files.Upload.name.photos, order, '$_FILES follows the entries.');
+    assert.deepEqual(
+      echo.files.Upload.tmp_name.photos,
+      order.map((name) => files.find((file) => file.name === name).buffer.length),
+    );
+    assert.deepEqual(field.map(({ name, crop }) => [name, crop === null]), [
+      ['c.png', true],
+      ['b.png', true],
+      ['a.png', false],
+    ]);
+    assert.deepEqual(
+      echo.crops['Upload[photos]'].map(({ md5: hash, rect }) => [hash, rect !== null]),
+      [
+        [md5(files[2].buffer), false],
+        [md5(files[1].buffer), false],
+        [md5(files[0].buffer), true],
+      ],
+    );
+    assert.deepEqual(errors, []);
+  });
+
+  test('blocks a minFiles form while the list is empty and untouched', async () => {
+    // FilePond's `FileInputSource` inserts the files of its empty input once after connection, so `ListCountValidator`
+    // validates the untouched list.
+    const requests = [];
+
+    page.on('request', (request) => request.url().endsWith('/echo') && requests.push(request.url()));
+
+    const state = await page.evaluate(() => {
+      const element = document.getElementById('upload-documents');
+      const form = document.getElementById('minimum');
+
+      form.requestSubmit();
+
+      return {
+        entries: element.currentEntries.length,
+        formValid: form.checkValidity(),
+        message: element.validationMessage,
+        required: element.required,
+        valid: element.validity.valid,
+      };
+    });
+
+    await page.waitForTimeout(300);
+
+    assert.deepEqual(state, {
+      entries: 0,
+      formValid: false,
+      message: 'Too few files in the list. Minimum amount is 2 files.',
+      required: false,
+      valid: false,
+    });
+    assert.deepEqual(requests, [], 'The form is not submitted.');
+
+    await addFiles('upload-documents', [await createImage('a.png', 20, 20)]);
+    await waitForEntries('upload-documents', 1);
+
+    assert.equal(await page.evaluate(() => document.getElementById('upload-documents').validity.valid), false);
+
+    await addFiles('upload-documents', [await createImage('b.png', 20, 20)]);
+    await waitForEntries('upload-documents', 2);
+    await waitForValid('upload-documents');
+    await waitForPostedFiles('minimum', 'Upload[documents][]', 2);
+
+    const order = await page.evaluate(
+      () => document.getElementById('upload-documents').currentEntries.map((entry) => entry.name),
+    );
+    const echo = await submit('minimum');
+
+    assert.deepEqual(order.toSorted(), ['a.png', 'b.png']);
+    assert.deepEqual(echo.files.Upload.name, { documents: order });
+    assert.deepEqual(errors, []);
+  });
+
+  test('counts a kept entry toward minFiles', async () => {
+    const state = await page.evaluate(async () => {
+      const entries = [{ name: 'kept.png', size: 3, type: 'image/png', value: 'uploads/kept.png' }];
+      const results = [];
+
+      for (const minFiles of [1, 2]) {
+        const element = window.yii2FilePond.create('upload-documents', {
+          entries,
+          extensions: { ListCountValidator: { minFiles } },
+        });
+
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        results.push([minFiles, element.currentEntries.length, element.validity.valid]);
+      }
+
+      return results;
+    });
+
+    assert.deepEqual(state, [
+      [1, 1, true],
+      [2, 1, false],
+    ]);
     assert.deepEqual(errors, []);
   });
 

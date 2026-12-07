@@ -109,8 +109,9 @@ echo FilePond::widget(
 ```
 
 With `multiple`, the input name receives the `[]` suffix (`documents[]`, or `Model[documents][]` for an active field).
-`required` blocks form submission while the list is empty, and FilePond marks files outside the type, size, or count
-limits as invalid. Server validation must repeat these limits.
+`required` blocks form submission while the list is empty, and `minFiles` while it holds fewer entries, also before the
+user adds a file. FilePond marks files outside the type, size, or count limits as invalid. Server validation must repeat
+these limits.
 
 ## Image transform and resolution
 

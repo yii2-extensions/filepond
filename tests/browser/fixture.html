@@ -23,6 +23,21 @@
         </file-pond>
     </form>
 
+    <!-- Markup rendered by the widget: multipart mode, several files with the crop companion field. -->
+    <form id="gallery" action="/echo" method="post" enctype="multipart/form-data">
+        <file-pond class="filepond">
+            <input type="file" id="upload-photos" name="Upload[photos][]" accept="image/*" multiple>
+        </file-pond>
+        <input type="hidden" id="upload-photos-crop" name="Upload[photos_crop]">
+    </form>
+
+    <!-- Markup rendered by the widget: multipart mode with `minFiles` and without `required`. -->
+    <form id="minimum" action="/echo" method="post" enctype="multipart/form-data">
+        <file-pond class="filepond">
+            <input type="file" id="upload-documents" name="Upload[documents][]" multiple>
+        </file-pond>
+    </form>
+
     <script src="/src/asset/dist/yii2-filepond.min.js"></script>
     <script>
         window.globalsAdded = Object.keys(window)
@@ -63,6 +78,20 @@
                     locale,
                     noAttribution: false,
                     workersUrl: new URL('/src/asset/dist/workers/', location.href).href,
+                });
+                yii2FilePond.create('upload-photos', {
+                    cropper: {
+                        aspectRatio: null,
+                        aspectRatios: ['free', '1:1'],
+                        inputId: 'upload-photos-crop',
+                        labels: {},
+                        options: {},
+                    },
+                    noAttribution: true,
+                });
+                yii2FilePond.create('upload-documents', {
+                    extensions: { ListCountValidator: { minFiles: 2 } },
+                    noAttribution: true,
                 });
                 window.ready = true;
             });

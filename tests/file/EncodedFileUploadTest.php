@@ -100,6 +100,41 @@ final class EncodedFileUploadTest extends TestCase
         );
     }
 
+    public function testFromUploadedFilesAttachesCropToSecondDuplicateAfterUncroppedEntry(): void
+    {
+        $files = EncodedFile::fromUploadedFiles(
+            [
+                self::upload('a.png', 'abc', name: 'first'),
+                self::upload('a.png', 'xyz', name: 'second'),
+            ],
+            self::json(
+                [
+                    [
+                        'name' => 'a.png',
+                        'size' => 3,
+                        'crop' => null,
+                    ],
+                    [
+                        'name' => 'a.png',
+                        'size' => 3,
+                        'crop' => self::CROP,
+                    ],
+                ],
+            ),
+        );
+
+        self::assertSame(
+            [[], ['crop' => self::CROP]],
+            array_map(static fn(EncodedFile $file): array => $file->metadata, $files),
+            'Only the second upload may carry the crop.',
+        );
+        self::assertSame(
+            ['abc', 'xyz'],
+            array_map(static fn(EncodedFile $file): string => $file->getData(), $files),
+            'Files must keep the upload order.',
+        );
+    }
+
     public function testFromUploadedFilesMatchesCropByNameAndSize(): void
     {
         $files = EncodedFile::fromUploadedFiles(

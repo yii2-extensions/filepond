@@ -17520,14 +17520,17 @@
     ListSizeValidator: _12,
     MediaResolutionValidator: b19
   });
+  function holdsFile(entry) {
+    return entry.file instanceof File;
+  }
   var CropFieldSync = z7({
     name: "CropFieldSync",
     type: "view",
     props: {},
     factory: ({ props }, { on: on3 }) => ({
       destroy: on3("updateEntries", (entries) => {
-        const crops = entries.filter((entry) => entry.state.crop).map(({ name, size, state }) => ({ name, size, crop: state.crop }));
-        props.element.value = crops.length > 0 ? JSON.stringify(crops) : "";
+        const files = entries.filter(holdsFile);
+        props.element.value = files.some((entry) => entry.state.crop) ? JSON.stringify(files.map(({ name, size, state }) => ({ name, size, crop: state.crop ?? null }))) : "";
       })
     })
   });
@@ -17588,11 +17591,7 @@
   }
   function toFileList(entries) {
     const transfer = new DataTransfer();
-    entries.forEach(({ file }) => {
-      if (file instanceof File) {
-        transfer.items.add(file);
-      }
-    });
+    entries.filter(holdsFile).forEach(({ file }) => transfer.items.add(file));
     return transfer.files;
   }
   function exposeFiles(element) {

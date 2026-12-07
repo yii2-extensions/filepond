@@ -39,13 +39,18 @@ function image(name, type = 'image/png', size = 10) {
   return new File(['x'.repeat(size)], name, { type });
 }
 
-function createPond(extensions) {
+function createPond(extensions, entries = []) {
   const entryTree = createFilePondEntryTree();
   const manager = createExtensionManager({ entryTree });
 
+  entryTree.entries = entries;
   manager.extensions = extensions;
 
   return { entryTree, manager };
+}
+
+function seeded(name) {
+  return { name, size: 3, type: 'image/png', state: { value: `uploads/${name}` } };
 }
 
 function entryNamed(entryTree, name) {
@@ -181,10 +186,63 @@ describe('FilePond extensions', () => {
       await edit(entryTree, 'b.png');
       await vi.waitFor(() => expect(element.value).not.toBe(''));
 
-      expect(JSON.parse(element.value)).toEqual([{ name: 'b.png', size: 5, crop: CROP }]);
+      expect(element.value, 'Every file is listed, uncropped ones with null.').toBe(
+        JSON.stringify([
+          { name: 'a.png', size: 3, crop: null },
+          { name: 'b.png', size: 5, crop: CROP },
+        ]),
+      );
 
       await edit(entryTree, 'b.png');
       await vi.waitFor(() => expect(element.value).toBe(''));
+    });
+
+    test('lists files with the same name and size in list order', () => {
+      const element = document.createElement('input');
+      const { entryTree } = createPond([[CropFieldSync, { element }]]);
+
+      entryTree.insertEntries([image('a.png', 'image/png', 3), image('a.png', 'image/png', 3)]);
+      entryTree.updateEntry(entryTree.entries[1], { state: { crop: CROP } });
+
+      expect(element.value).toBe(
+        JSON.stringify([
+          { name: 'a.png', size: 3, crop: null },
+          { name: 'a.png', size: 3, crop: CROP },
+        ]),
+      );
+    });
+
+    test('leaves out entries without a file', () => {
+      const element = document.createElement('input');
+      const { entryTree } = createPond([[CropFieldSync, { element }]], [seeded('kept.png')]);
+
+      entryTree.insertEntries([image('a.png', 'image/png', 3), image('b.png', 'image/png', 4)]);
+      entryTree.insertEntries([{ name: 'blob.png', src: new Blob(['abc']) }]);
+      entryTree.updateEntry(entryTree.entries[2], { state: { crop: CROP } });
+
+      expect(entryTree.entries.map((entry) => entry.name), 'The list keeps every entry.').toEqual([
+        'kept.png',
+        'a.png',
+        'b.png',
+        'blob.png',
+      ]);
+      expect(element.value, 'Only entries holding a File are listed.').toBe(
+        JSON.stringify([
+          { name: 'a.png', size: 3, crop: null },
+          { name: 'b.png', size: 4, crop: CROP },
+        ]),
+      );
+    });
+
+    test('empties the field when no file is cropped', () => {
+      const element = document.createElement('input');
+      const { entryTree } = createPond([[CropFieldSync, { element }]]);
+
+      entryTree.insertEntries([image('a.png', 'image/png', 3), image('b.png', 'image/png', 4)]);
+      entryTree.updateEntry(entryTree.entries[0], { state: { crop: CROP } });
+      entryTree.updateEntry(entryTree.entries[0], { state: { crop: null } });
+
+      expect(element.value).toBe('');
     });
 
     test('stops writing once destroyed', async () => {

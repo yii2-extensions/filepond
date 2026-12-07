@@ -81,20 +81,20 @@ final class AvatarForm extends Model
                 ['avatar'],
                 'image',
                 'extensions' => [
-                    'jpg', 
-                    'jpeg', 
-                    'png', 
+                    'jpg',
+                    'jpeg',
+                    'png',
                     'webp',
                 ],
                 'mimeTypes' => [
-                    'image/jpeg', 
-                    'image/png', 
+                    'image/jpeg',
+                    'image/png',
                     'image/webp',
                 ],
                 'maxSize' => 2_000_000,
             ],
             [
-                ['avatarCrop'], 
+                ['avatarCrop'],
                 'string',
             ],
         ];
@@ -117,8 +117,8 @@ use yii2\extensions\filepond\FilePond;
         FilePond::class,
         [
             'acceptedFileTypes' => [
-                'image/jpeg', 
-                'image/png', 
+                'image/jpeg',
+                'image/png',
                 'image/webp',
             ],
             'maxFileSize' => '2MB',
@@ -154,7 +154,7 @@ $model = new AvatarForm();
 if ($model->load(Yii::$app->request->post())) {
     // The kept value is trusted only when it is the identifier of this user's record.
     $keepCurrent = $user->avatarId !== null && $model->avatar === $user->avatarId;
-    
+
     $model->avatar = UploadedFile::getInstance($model, 'avatar');
 
     if ($model->validate() && $model->avatar instanceof UploadedFile) {

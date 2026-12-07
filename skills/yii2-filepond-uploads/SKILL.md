@@ -58,9 +58,10 @@ and `img-src blob:` for previews and the crop editor. Keep npm only for FilePond
   Let the active field derive the model input name; `multiple` adds the `[]` suffix. The widget renders `<file-pond>`
   around the input, and FilePond moves the input's `id` and `name` to it; `options['class']` goes on `<file-pond>`.
 - Typed properties install FilePond 5 extensions only when set: `acceptedFileTypes`, `minFileSize`/`maxFileSize`,
-  `minFiles`/`maxFiles`, `maxTotalFileSize`, `rename`, `imageTransform`, and `imageResolution`. `extensions` passes
-  options keyed by a supported extension name, merged last; JavaScript callbacks use `yii\web\JsExpression`. An
-  unsupported name throws in the browser, not in PHP.
+  `minFiles`/`maxFiles` (kept entries count; `minFiles` blocks submission of an untouched empty list even without
+  `required`), `maxTotalFileSize`, `rename`, `imageTransform`, and `imageResolution`. `extensions` passes options keyed
+  by a supported extension name, merged last; JavaScript callbacks use `yii\web\JsExpression`. An unsupported name
+  throws in the browser, not in PHP.
 - `crop` enables the Cropper.js editor, opened from the edit button of an image preview; `cropAspectRatio` sets the
   initial preset and `cropper` the presets, labels, and Cropper.js options. Both require `crop`. The editor only records
   a rectangle; the server crops with `file\ImageCropper`. `imageTransform` re-encodes every image in the browser, so the
@@ -79,9 +80,11 @@ and `img-src blob:` for previews and the crop editor. Keep npm only for FilePond
 Multipart is the default: the form needs `enctype="multipart/form-data"`, the files arrive as `UploadedFile`, and the
 crop rectangle arrives as JSON in a hidden input named `<name>_crop` (for example `Model[avatar_crop]`) or
 `cropInputName`. Validate the uploads with Yii's `file` or `image` validator; its client-side check works on the widget
-but counts only new files, so a rule for a field with a kept entry must allow empty input (no `skipOnEmpty: false`).
-Then build `file\EncodedFile` objects with `EncodedFile::fromUploadedFiles($uploads, $cropJson)`, which matches each
-crop by client name and size, and pass them to `ImageCropper` and `file\FileSaver`.
+but counts only new files, so a rule for a field with a kept entry must allow empty input (no `skipOnEmpty: false`). The
+crop JSON lists every new file in upload order as `{name, size, crop}`, with `crop` `null` when uncropped, and is empty
+when nothing is cropped. Then build `file\EncodedFile` objects with
+`EncodedFile::fromUploadedFiles($uploads, $cropJson)`, which gives each upload the next unused item with the same client
+name and size, and pass them to `ImageCropper` and `file\FileSaver`.
 
 With `encoded`, each new file is posted as a JSON string `{name, type, data, metadata}` in the model attribute, with the
 crop in `metadata.crop`. Use `Model::load()`, `validator\EncodedFileValidator`, then `EncodedFile::fromInput()`. These

@@ -252,6 +252,40 @@ final class FilePondTest extends TestCase
         );
     }
 
+    public function testEntriesKeepEveryEntryInConfiguredOrder(): void
+    {
+        $this->mockWebApplication();
+
+        $view = $this->view();
+
+        FilePond::widget(
+            [
+                'name' => 'files',
+                'multiple' => true,
+                'entries' => [
+                    'first' => [
+                        'name' => 'a.png',
+                        'poster' => '/a.png',
+                        'value' => 'a',
+                    ],
+                    'second' => [
+                        'name' => 'b.png',
+                        'poster' => '/b.png',
+                        'value' => 'b',
+                    ],
+                ],
+                'view' => $view,
+            ],
+        );
+
+        self::assertStringContainsString(
+            ',"entries":[{"name":"a.png","poster":"https:\/\/example.com\/a.png","value":"a"},'
+            . '{"name":"b.png","poster":"https:\/\/example.com\/b.png","value":"b"}],"cropper":null});',
+            self::script($view),
+            'Every seeded entry must be emitted as a list in its configured order.',
+        );
+    }
+
     public function testExtensionsMergeLastPerExtension(): void
     {
         $this->mockWebApplication();
