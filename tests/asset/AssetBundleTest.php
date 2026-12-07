@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace yii2\extensions\filepond\tests\asset;
 
 use PHPUnit\Framework\Attributes\Group;
+use ReflectionClass;
+use Yii;
 use yii2\extensions\filepond\asset\FilePondAsset;
 use yii2\extensions\filepond\tests\support\TestCase;
 
@@ -91,7 +93,7 @@ final class AssetBundleTest extends TestCase
         $bundle = new FilePondAsset(['sourcePath' => '@runtime/dist/']);
 
         self::assertSame(
-            dirname(__DIR__, 2) . '/runtime/dist',
+            Yii::getAlias('@runtime') . '/dist',
             $bundle->sourcePath,
             'Alias must be resolved without a trailing slash.',
         );
@@ -104,7 +106,7 @@ final class AssetBundleTest extends TestCase
         $bundle = new FilePondAsset();
 
         self::assertSame(
-            dirname(__DIR__, 2) . '/src/asset/dist',
+            dirname((string) (new ReflectionClass(FilePondAsset::class))->getFileName()) . '/dist',
             $bundle->sourcePath,
             'Source path must be the build directory.',
         );

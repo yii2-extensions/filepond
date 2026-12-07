@@ -59,30 +59,126 @@ The package publishes its own prebuilt FilePond 5 bundle, so no Node.js, npm, Fo
 translations, browser support, and Content Security Policy. When upgrading from 0.3 or earlier, read the
 [upgrade guide](https://github.com/yii2-extensions/filepond/blob/main/UPGRADE.md).
 
-### Basic usage
+### Usage
 
-Place this in a Yii view inside a form with `enctype="multipart/form-data"`, select a raster image, and use the edit
-button of the preview to choose a square crop:
+A profile page: the signed-in user uploads an avatar, crops it to a square in the browser, and can keep the current one
+on later edits. The browser only records the crop rectangle; the server validates the original bytes, crops and stores
+the result.
 
 ```php
-use yii2\extensions\filepond\FilePond;
+use yii\base\Model;
 
-echo FilePond::widget(
-    [
-        'name' => 'avatar',
-        'acceptedFileTypes' => ['image/jpeg', 'image/png', 'image/webp'],
-        'crop' => true,
-        'cropAspectRatio' => '1:1',
-        'cropper' => ['aspectRatios' => ['1:1']],
-        'maxFileSize' => '2MB',
-    ],
-);
+final class AvatarForm extends Model
+{
+    public mixed $avatar = null;
+    public string|null $avatarCrop = null;
+
+    public function rules(): array
+    {
+        return [
+            // Checked on the uploaded bytes with finfo. Optional, so the user can keep the current avatar.
+            [
+                ['avatar'],
+                'image',
+                'extensions' => [
+                    'jpg', 
+                    'jpeg', 
+                    'png', 
+                    'webp',
+                ],
+                'mimeTypes' => [
+                    'image/jpeg', 
+                    'image/png', 
+                    'image/webp',
+                ],
+                'maxSize' => 2_000_000,
+            ],
+            [
+                ['avatarCrop'], 
+                'string',
+            ],
+        ];
+    }
+}
 ```
 
-The form posts the original image as a regular upload and the crop rectangle in the hidden `avatar_crop` field;
-`EncodedFile::fromUploadedFiles()` and `ImageCropper` apply it on the server. Set `encoded` to post each file as a JSON
-payload instead. To receive, validate, crop, and store the image, follow the
-[complete upload workflow](https://github.com/yii2-extensions/filepond/blob/main/docs/uploads.md).
+The view renders `<file-pond>` with a square crop editor and seeds the stored avatar, so the form opens with it listed:
+
+```php
+<?php
+
+use yii\helpers\{Html, Url};
+use yii\widgets\ActiveForm;
+use yii2\extensions\filepond\FilePond;
+
+?>
+<?php $form = ActiveForm::begin(['options' => ['enctype' => 'multipart/form-data']]) ?>
+    <?= $form->field($model, 'avatar')->widget(
+        FilePond::class,
+        [
+            'acceptedFileTypes' => [
+                'image/jpeg', 
+                'image/png', 
+                'image/webp',
+            ],
+            'maxFileSize' => '2MB',
+            // The edit button of the preview opens Cropper.js; only the rectangle is posted, in avatarCrop.
+            'crop' => true,
+            'cropAspectRatio' => '1:1',
+            'cropper' => ['aspectRatios' => ['1:1']],
+            'cropInputName' => Html::getInputName($model, 'avatarCrop'),
+            // While listed, the stored avatar posts its identifier instead of a file.
+            'entries' => $user->avatarId === null ? [] : [
+                [
+                    'name' => 'avatar.png',
+                    'size' => $user->avatarSize,
+                    'type' => 'image/png',
+                    'poster' => Url::to(['avatar/view']),
+                    'value' => $user->avatarId,
+                ],
+            ],
+        ],
+    ) ?>
+    <?= Html::submitButton('Save') ?>
+<?php ActiveForm::end() ?>
+```
+
+The controller action keeps the stored avatar, or validates, crops and saves the new one:
+
+```php
+use yii\web\UploadedFile;
+use yii2\extensions\filepond\file\{EncodedFile, FileSaver, ImageCropper};
+
+$model = new AvatarForm();
+
+if ($model->load(Yii::$app->request->post())) {
+    // The kept value is trusted only when it is the identifier of this user's record.
+    $keepCurrent = $user->avatarId !== null && $model->avatar === $user->avatarId;
+    
+    $model->avatar = UploadedFile::getInstance($model, 'avatar');
+
+    if ($model->validate() && $model->avatar instanceof UploadedFile) {
+        // Attaches the crop rectangle whose file name and size match the upload.
+        $file = EncodedFile::fromUploadedFiles([$model->avatar], $model->avatarCrop)[0];
+
+        // Returns the file unchanged when the user did not crop it; the limits reject oversized sources.
+        $cropped = (new ImageCropper(maxPixels: 1_048_576, maxDimension: 2048, maxInputBytes: 2_000_000))->crop($file);
+
+        // Server-chosen base name; the extension follows the detected content.
+        $path = (new FileSaver('@runtime/uploads/avatars'))->save($cropped, 'avatar-' . bin2hex(random_bytes(16)));
+    } elseif (!$model->hasErrors() && !$keepCurrent) {
+        $model->addError('avatar', 'Please upload an avatar.');
+    }
+}
+```
+
+`EncodedFile::fromUploadedFiles()` throws `InvalidArgumentException` for a malformed crop field, and `ImageCropper` and
+`FileSaver` throw `RuntimeException` when an image cannot be read, cropped or written; the
+[upload workflow](https://github.com/yii2-extensions/filepond/blob/main/docs/uploads.md) shows the complete controller,
+with access control and error handling. Set `encoded` to post each file as a JSON payload validated by
+`EncodedFileValidator` instead; the
+[Usage Examples](https://github.com/yii2-extensions/filepond/blob/main/docs/examples.md) cover it, multiple files and
+image transforms.
 
 ## Documentation
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace yii2\extensions\filepond\tests\i18n;
 
 use PHPUnit\Framework\Attributes\{DataProviderExternal, Group};
+use ReflectionClass;
 use RuntimeException;
 use yii2\extensions\filepond\exception\Message;
 use yii2\extensions\filepond\i18n\FilePondLocale;
@@ -232,7 +233,9 @@ final class FilePondLocaleTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage(
-            Message::LOCALE_FILE_UNREADABLE->getMessage(dirname(__DIR__, 2) . '/src/i18n/locale/de-de.php'),
+            Message::LOCALE_FILE_UNREADABLE->getMessage(
+                dirname((string) (new ReflectionClass(FilePondLocale::class))->getFileName()) . '/locale/de-de.php',
+            ),
         );
 
         FilePondLocale::load('de');
