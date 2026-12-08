@@ -151,7 +151,10 @@ final class AvatarController extends Controller
 `Model::load()` assigns the crop field; `UploadedFile::getInstance()` then replaces the posted `avatar` value with the
 upload. The required validator guarantees one valid upload before it is used. `EncodedFile::fromUploadedFiles()` reads
 the temporary file and attaches its crop from the crop field, which lists every new file in upload order with its `crop`
-or `null`, matched by client name and size; it throws `InvalidArgumentException` for a malformed crop field.
+or `null`. It pairs the list with the uploads by position, because PHP may change client names (`"` arrives as `%22`,
+and a name with `\` keeps only the part after it), so pass every upload of the field in the order received. It throws
+`InvalidArgumentException` for a malformed crop field, and for one that lists another number of files than the uploads
+or another size than the upload at the same position, instead of cropping the wrong file or dropping the crop.
 `ImageCropper::crop()` returns the file unchanged when the user did not crop it. `FileSaver` creates the target
 directory and derives the extension from the detected MIME type. Passing a generated base name avoids using the client
 name as the stored identifier; saving to the same path would replace the file.
@@ -223,15 +226,19 @@ accounting. Enforce process or container memory limits separately when a failed 
 the serving application. These predecode checks are not a hard limit on the whole process. Request body limits remain
 necessary before creating an `EncodedFile`.
 
-The editor supplies the rectangle in source image pixels. The cropper intersects it with the image bounds and honors
-JPEG EXIF orientation when `exif` is available. It returns an unchanged file without decoding if no usable rectangle
-exists; this no-op does not validate the image. Limit or decode failures throw `RuntimeException`, handled by the catch
-block above. If the application requires square output or fixed dimensions, enforce that requirement on the resulting
-image rather than relying on the client rectangle.
+The editor supplies the rectangle in source image pixels. With a fixed preset, such as the square above, it keeps the
+preset ratio even when the selection extends past the image after zooming out. The cropper intersects the rectangle with
+the image bounds and honors JPEG EXIF orientation when `exif` is available; when the intersection changes the rectangle
+and the crop carries an `aspectRatio`, it reduces the intersection to the largest centered rectangle with that ratio. It
+returns an unchanged file without decoding if no usable rectangle exists; this no-op does not validate the image. Limit
+or decode failures throw `RuntimeException`, handled by the catch block above. If the application requires square output
+or fixed dimensions, enforce that requirement on the resulting image rather than relying on the client rectangle.
 
 When the widget also sets `imageTransform`, the browser re-encodes the image before it is posted and the rectangle
-refers to those transformed bytes. Validate the transformed upload like any other, and do not expect the original file
-or its EXIF data on the server.
+refers to those transformed bytes. A transform that changes the format also changes the extension of the posted name,
+for example `photo.png` re-encoded with `'type' => 'image/webp'` is posted as `photo.webp`, so list the output format in
+the rule's `extensions` and `mimeTypes`. Validate the transformed upload like any other, and do not expect the original
+file or its EXIF data on the server.
 
 ## Encoded mode
 
@@ -270,10 +277,30 @@ extension of the client name. The form needs no `multipart/form-data` encoding a
 `avatarCrop` are unnecessary. Base64 adds roughly one third to the file size; see
 [request limits](#request-limits-and-delivery).
 
-The payloads and kept values are posted through hidden inputs next to the widget, so ActiveForm AJAX validation
-(`'enableAjaxValidation' => true`) receives them as well: answer the AJAX request with `ActiveForm::validate($model)`
-after `Model::load()`, and the same rules run on the payloads. Multipart uploads cannot take part in AJAX validation,
-because the request it sends carries no files. See [submission modes](configuration.md#submission-modes).
+The payloads and kept values are posted through hidden inputs next to the widget, so ActiveForm AJAX validation receives
+them as well. It runs in the form's client script, which the avatar form above disables: remove
+`'enableClientScript' => false` and set `'enableAjaxValidation' => true` in `ActiveForm::begin()`. The client script is
+jQuery-based:
+
+- Yii2 `2.0.x` registers it with its own assets, which need jQuery from the Bower packages; with Asset Packagist, set
+  the `@bower` alias as described in [installation](installation.md#requirements).
+- Yii2 `22.x` registers it only through `ActiveForm::$clientScript`, which is `null` by default. Require
+  `yiisoft/yii2-jquery` and add `yii\jquery\Bootstrap` to the application's `bootstrap`, which sets
+  `yii\jquery\widgets\ActiveFormClientScript` for `yii\widgets\ActiveForm`; a subclass, such as a Bootstrap
+  `ActiveForm`, needs the same `clientScript` in its own `Yii::$container` definition. jQuery is published from
+  `@npm/jquery/dist`.
+
+Answer the AJAX request before validating the submission; `ActiveForm::validate()` runs the same rules on the payloads:
+
+```php
+// AvatarController::actionIndex(), with `use yii\widgets\ActiveForm;`
+if ($request->isAjax && $model->load($request->post())) {
+    return $this->asJson(ActiveForm::validate($model));
+}
+```
+
+Multipart uploads cannot take part in AJAX validation, because the request it sends carries no files. See
+[submission modes](configuration.md#submission-modes).
 
 ## Update forms and kept files
 
@@ -292,8 +319,9 @@ entry stays in the list:
 ],
 ```
 
-Here `/avatars/user-42` stands for an authorized application action that serves the stored image. In single-file mode
-the user removes the kept file before choosing a new one.
+Here `/avatars/user-42` stands for an authorized application action that serves the stored image. In single-file mode a
+file the user chooses or drops replaces the kept entry, whose value is then no longer posted; resetting the form lists
+it again.
 
 The kept value arrives as a plain string. In multipart mode it is the posted value of the attribute, read before
 `UploadedFile::getInstance()` replaces it. Make the upload optional by removing `skipOnEmpty: false` from the rule.

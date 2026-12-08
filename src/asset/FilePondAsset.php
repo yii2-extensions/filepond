@@ -12,7 +12,7 @@ use yii\web\AssetBundle;
  *
  * The files are built into the `dist` directory at release time, so applications need no npm packages at runtime. The
  * whole directory is published, including the `workers` scripts that the `workersUrl` widget option can point to under
- * a strict Content Security Policy.
+ * a strict Content Security Policy, and `THIRD-PARTY-NOTICES.txt` with the license texts of the bundled packages.
  */
 final class FilePondAsset extends AssetBundle
 {

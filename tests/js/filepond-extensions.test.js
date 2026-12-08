@@ -2,12 +2,31 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { createExtensionManager, createFilePondEntryTree, createFilePondExtensionSet } from 'filepond';
+import { createExtension, createExtensionManager, createFilePondEntryTree, createFilePondExtensionSet } from 'filepond';
 
 /**
- * Tests of the package's own FilePond extensions (`CropperTransform`, `CropFieldSync`) against the real FilePond entry
- * tree and extension manager, without the `<file-pond>` element, which jsdom cannot host.
+ * Tests of the package's own FilePond extensions (`CropperTransform`, `CropFieldSync`, `DisabledStateSync`) and of the
+ * adapted FilePond extensions (`ImageBitmapTransform`, the extensions that add entries) against the real FilePond entry
+ * tree and extension manager, without the `<file-pond>` element, which jsdom cannot host. `ImageBitmapTransform` is
+ * wrapped to record the context it receives, because jsdom cannot decode images to run the transform itself.
  */
+const transform = vi.hoisted(() => ({ contexts: [] }));
+
+vi.mock('filepond/extensions/image-bitmap-transform.js', async (importOriginal) => {
+  const { ImageBitmapTransform } = await importOriginal();
+
+  return {
+    ImageBitmapTransform: Object.defineProperties(
+      (context) => {
+        transform.contexts.push(context);
+
+        return ImageBitmapTransform(context);
+      },
+      { name: { value: ImageBitmapTransform.name }, type: { value: ImageBitmapTransform.type } },
+    ),
+  };
+});
+
 vi.mock('cropperjs', () => ({
   default: class FakeCropper {
     destroy() {}
@@ -23,7 +42,14 @@ vi.mock('cropperjs', () => ({
 }));
 
 const { CropperTransform, createSettings } = await import('../../src/asset/cropper/filepond-cropper.js');
-const { CropFieldSync, EXTENSIONS } = await import('../../src/asset/widget/filepond-widget.js');
+const {
+  CropFieldSync,
+  DisabledStateSync,
+  EXTENSIONS,
+  adaptExtension,
+  createReplacingExtensions,
+  matchExtensionToType,
+} = await import('../../src/asset/widget/filepond-widget.js');
 
 /**
  * Option keys that `FilePond.php` derives from its typed properties, keyed by extension name. `FilePondTest` asserts
@@ -234,6 +260,30 @@ describe('FilePond extensions', () => {
       );
     });
 
+    test('leaves out an entry that posts its value instead of its file', () => {
+      const element = document.createElement('input');
+      const { entryTree } = createPond([[CropFieldSync, { element }]]);
+
+      entryTree.insertEntries([
+        { name: 'kept.png', file: image('kept.png', 'image/png', 2), state: { value: 'uploads/kept.png' } },
+        image('a.png', 'image/png', 3),
+      ]);
+      entryTree.updateEntry(entryTree.entries[1], { state: { crop: CROP } });
+
+      expect(element.value).toBe(JSON.stringify([{ name: 'a.png', size: 3, crop: CROP }]));
+    });
+
+    test('lists the name and size of the posted file', () => {
+      const element = document.createElement('input');
+      const { entryTree } = createPond([[CropFieldSync, { element }]]);
+
+      entryTree.insertEntries([image('a.png', 'image/png', 3)]);
+      entryTree.updateEntry(entryTree.entries[0], { name: 'renamed.png', size: 99, state: { crop: CROP } });
+
+      expect(entryTree.entries[0].name, 'The entry name differs from the file name.').toBe('renamed.png');
+      expect(element.value).toBe(JSON.stringify([{ name: 'a.png', size: 3, crop: CROP }]));
+    });
+
     test('empties the field when no file is cropped', () => {
       const element = document.createElement('input');
       const { entryTree } = createPond([[CropFieldSync, { element }]]);
@@ -256,6 +306,280 @@ describe('FilePond extensions', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
 
       expect(element.value).toBe('kept');
+    });
+  });
+
+  describe('DisabledStateSync', () => {
+    test('installs as a named view extension', () => {
+      const onChange = vi.fn();
+      const { manager } = createPond([[DisabledStateSync, { onChange }]]);
+      const set = createFilePondExtensionSet([[DisabledStateSync, { onChange }]]);
+
+      expect(manager.getExtensionProperties('DisabledStateSync'), 'Props are addressed by name.').toEqual({
+        disabled: false,
+        onChange,
+      });
+      expect(set, 'The default extension set accepts it as a view.').toContainEqual([DisabledStateSync, { onChange }]);
+    });
+
+    test('reports the disabled state FilePond propagates, synchronously', () => {
+      const onChange = vi.fn();
+      const { manager } = createPond([[DisabledStateSync, { onChange }]]);
+
+      expect(onChange.mock.calls, 'The initial state is enabled.').toEqual([[false]]);
+
+      manager.propagateExtensionProperty('disabled', true);
+
+      expect(onChange.mock.calls.at(-1), 'A disabled element is reported at once.').toEqual([true]);
+
+      manager.propagateExtensionProperty('disabled', false);
+
+      expect(onChange.mock.calls.at(-1)).toEqual([false]);
+    });
+
+    test('reports a state propagated before it was installed', () => {
+      const onChange = vi.fn();
+      const { manager } = createPond([]);
+
+      manager.propagateExtensionProperty('disabled', true);
+      manager.extensions = [[DisabledStateSync, { onChange }]];
+
+      expect(onChange.mock.calls.at(-1)).toEqual([true]);
+    });
+
+    test('stops reporting once destroyed', () => {
+      const onChange = vi.fn();
+      const { manager } = createPond([[DisabledStateSync, { onChange }]]);
+
+      manager.destroy();
+      manager.propagateExtensionProperty('disabled', true);
+
+      expect(onChange.mock.calls).toEqual([[false]]);
+    });
+
+    test('installs without a callback', () => {
+      expect(() => createPond([DisabledStateSync]).manager.propagateExtensionProperty('disabled', true)).not.toThrow();
+    });
+  });
+
+  describe('adaptExtension', () => {
+    test('adapts the context and the props of each instance', () => {
+      const received = [];
+      const Probe = createExtension({
+        name: 'Probe',
+        type: 'view',
+        props: { value: 0 },
+        factory: ({ didSetProps }, context) => {
+          received.push(context.marker);
+          didSetProps(({ value }) => received.push(value));
+
+          return { destroy() {} };
+        },
+      });
+      const Adapted = adaptExtension(Probe, {
+        context: (manager) => ({ ...manager, marker: 'adapted' }),
+        props: (values) => ({ ...values, value: values.value * 10 }),
+      });
+      const { manager } = createPond([[Adapted, { value: 2 }]]);
+
+      manager.setExtensionProperties('Probe', { value: 3 });
+
+      expect([Adapted.name, Adapted.type], 'The name and type are kept.').toEqual(['Probe', 'view']);
+      expect(received, 'The instance gets the adapted context and props.').toEqual(['adapted', 0, 20, 30]);
+      expect(manager.getExtensionProperties('Probe')).toEqual({ value: 30 });
+    });
+  });
+
+  describe('ImageBitmapTransform', () => {
+    const SKIP = { shouldTransform: () => false };
+
+    function installTransform(props = SKIP) {
+      transform.contexts = [];
+
+      const pond = createPond([[EXTENSIONS.ImageBitmapTransform, props]]);
+
+      pond.entryTree.insertEntries([image('photo.png', 'text/plain', 3)]);
+
+      return { ...pond, context: transform.contexts[0] };
+    }
+
+    test('names a file of a new type after the type', () => {
+      const { context, entryTree } = installTransform();
+      const webp = new File(['webp'], 'photo.png', { type: 'image/webp', lastModified: 7 });
+
+      context.updateEntry(entryTree.entries[0], { file: webp }, { state: { transformImage: null } });
+
+      const [{ file, name, type }] = entryTree.entries;
+
+      expect([file.name, file.type, file.lastModified], 'The file is renamed.').toEqual(['photo.webp', 'image/webp', 7]);
+      expect([name, type], 'The entry follows its file.').toEqual(['photo.webp', 'image/webp']);
+    });
+
+    test('keeps the file of an update that does not change the type', () => {
+      const { context, entryTree } = installTransform();
+      const same = new File(['same'], 'photo.png', { type: 'text/plain' });
+
+      context.updateEntry(entryTree.entries[0], { file: same });
+
+      expect(entryTree.entries[0].file).toBe(same);
+    });
+
+    test('passes updates without a file unchanged', () => {
+      const { context, entryTree } = installTransform();
+      const update = { state: { marker: 1 } };
+
+      context.updateEntry(entryTree.entries[0], update);
+
+      expect(entryTree.entries[0].state.marker).toBe(1);
+      expect(entryTree.entries[0].name).toBe('photo.png');
+    });
+
+    test('passes its options to FilePond', () => {
+      const { manager } = installTransform({ ...SKIP, type: 'image/webp', width: 1600 });
+
+      expect(manager.getExtensionProperties('ImageBitmapTransform')).toEqual(
+        expect.objectContaining({ type: 'image/webp', width: 1600 }),
+      );
+    });
+
+    test.each([
+      ['image/webp', 'photo.png', 'photo.webp'],
+      ['image/jpeg', 'photo.png', 'photo.jpg'],
+      ['image/png', 'photo.jpeg', 'photo.png'],
+      ['image/png', 'archive.tar.gif', 'archive.tar.png'],
+      ['image/webp', 'photo', 'photo.webp'],
+    ])('names a %s file made from %s as %s', (type, name, expected) => {
+      const file = new File(['x'], name, { type });
+
+      expect(matchExtensionToType(file, new File(['y'], name, { type: 'image/gif' })).name).toBe(expected);
+    });
+
+    test.each([
+      ['the same type', 'image/png', 'image/png'],
+      ['a type without an extension', '', 'image/png'],
+    ])('keeps a file of %s', (_label, type, sourceType) => {
+      const file = new File(['x'], 'photo.png', { type });
+
+      expect(matchExtensionToType(file, new Blob(['y'], { type: sourceType }))).toBe(file);
+    });
+  });
+
+  describe('replacing extensions', () => {
+    const ONE = { maxFiles: 1 };
+    const MANY = { maxFiles: Infinity };
+
+    function fileInput(files) {
+      const input = document.createElement('input');
+
+      input.type = 'file';
+      Object.defineProperty(input, 'files', { configurable: true, value: files });
+
+      return input;
+    }
+
+    function createReplacingPond(element, entries = [seeded('kept.png')]) {
+      const input = fileInput([]);
+      const list = document.createElement('div');
+      const callbacks = {};
+
+      for (const name of [
+        'AbortTask',
+        'GetEntryExtensionState',
+        'InsertEntries',
+        'PushTask',
+        'RemoveEntries',
+        'SetEntries',
+        'SetEntryExtensionState',
+        'UpdateEntry',
+      ]) {
+        list[`set${name}Callback`] = (callback) => {
+          callbacks[name] = callback;
+        };
+      }
+
+      Object.assign(list, { onInsertEntry() {}, onRemoveEntry() {}, onSetEntries() {} });
+
+      const pond = createPond(createReplacingExtensions(element), entries);
+
+      pond.manager.setExtensionProperties('FileInputSource', { element: input });
+      pond.manager.setExtensionProperties('EntryListView', { element: list, drop: true });
+
+      return { ...pond, callbacks, input, list };
+    }
+
+    function names(entryTree) {
+      return entryTree.entries.map((entry) => entry.name);
+    }
+
+    test('adapts the four default extensions that read `preventAddEntries`', () => {
+      const extensions = createReplacingExtensions(ONE);
+
+      expect(extensions.map(({ name, type }) => [name, type])).toEqual([
+        ['FileInputSource', 'source'],
+        ['EntryListView', 'view'],
+        ['SourceDescriptionView', 'view'],
+        ['SourceListView', 'view'],
+      ]);
+    });
+
+    test('replaces the entry with a picked file in single-file mode', async () => {
+      const { entryTree, input } = createReplacingPond(ONE);
+
+      await vi.waitFor(() => expect(names(entryTree)).toEqual(['kept.png']));
+      Object.defineProperty(input, 'files', { value: [image('new.png')] });
+      input.dispatchEvent(new Event('change'));
+
+      expect(names(entryTree)).toEqual(['new.png']);
+    });
+
+    test('replaces the entry with a dropped file in single-file mode', () => {
+      const { callbacks, entryTree } = createReplacingPond(ONE);
+
+      callbacks.InsertEntries({ src: image('dropped.png'), origin: 'drop' }, 1);
+
+      expect(names(entryTree)).toEqual(['dropped.png']);
+    });
+
+    test('keeps the entry when nothing is inserted in single-file mode', async () => {
+      const { callbacks, entryTree } = createReplacingPond(ONE);
+
+      callbacks.InsertEntries([]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(names(entryTree), 'The empty insertion of the file input keeps the entry.').toEqual(['kept.png']);
+    });
+
+    test('adds files next to the entries in multiple mode', () => {
+      const { callbacks, entryTree, input } = createReplacingPond(MANY);
+
+      Object.defineProperty(input, 'files', { value: [image('a.png')] });
+      input.dispatchEvent(new Event('change'));
+      callbacks.InsertEntries({ src: image('b.png'), origin: 'drop' });
+
+      expect(names(entryTree)).toEqual(['a.png', 'kept.png', 'b.png']);
+    });
+
+    test('keeps adding enabled in single-file mode', () => {
+      const { input, list, manager } = createReplacingPond(ONE);
+
+      manager.propagateExtensionProperty('preventAddEntries', true);
+
+      expect(
+        ['FileInputSource', 'EntryListView', 'SourceDescriptionView', 'SourceListView'].map(
+          (name) => manager.getExtensionProperties(name).preventAddEntries,
+        ),
+        'No extension prevents adding.',
+      ).toEqual([false, false, false, false]);
+      expect([input.disabled, list.drop], 'The file input and dropping stay enabled.').toEqual([false, true]);
+    });
+
+    test('keeps preventing additions to a full list in multiple mode', () => {
+      const { input, list, manager } = createReplacingPond({ maxFiles: 2 });
+
+      manager.propagateExtensionProperty('preventAddEntries', true);
+
+      expect(manager.getExtensionProperties('SourceListView').preventAddEntries).toBe(true);
+      expect([input.disabled, list.drop]).toEqual([true, false]);
     });
   });
 

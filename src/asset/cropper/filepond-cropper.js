@@ -110,17 +110,39 @@ function createButton(className, label, icon) {
 }
 
 /**
+ * Returns the largest rectangle with the given aspect ratio inside a rectangle, centered on it.
+ *
+ * @param {{x: number, y: number, width: number, height: number}} rect Rectangle to fit into.
+ * @param {number} aspectRatio Width divided by height.
+ * @returns {{x: number, y: number, width: number, height: number}} Fitted rectangle.
+ */
+function fitAspectRatio({ x, y, width, height }, aspectRatio) {
+  const fittedWidth = Math.min(width, height * aspectRatio);
+  const fittedHeight = Math.min(height, width / aspectRatio);
+
+  return {
+    x: x + (width - fittedWidth) / 2,
+    y: y + (height - fittedHeight) / 2,
+    width: fittedWidth,
+    height: fittedHeight,
+  };
+}
+
+/**
  * Converts a selection expressed in canvas pixels into source image pixels.
  *
  * Cropper.js applies the image transform around the image center, so the inverse maps canvas coordinates back to
  * natural pixels. Rotation and skew are disabled in the template, which keeps the result a rectangle. Each edge is
- * clamped on its own, so a selection that extends past the image keeps only the overlapping area.
+ * clamped on its own, so a selection that extends past the image, for example after zooming out, keeps only the
+ * overlapping area. With a fixed aspect ratio, that area is then reduced to the largest rectangle with the ratio,
+ * centered on it, so the crop keeps the ratio of the preset.
  *
  * @param {{x: number, y: number, width: number, height: number}} selection Cropper.js selection.
  * @param {Object} cropperImage Cropper.js image element.
+ * @param {number|null} [aspectRatio] Active preset as width divided by height, or `null` for a free selection.
  * @returns {{x: number, y: number, width: number, height: number}} Rectangle in whole source pixels.
  */
-export function toSourceRectangle(selection, cropperImage) {
+export function toSourceRectangle(selection, cropperImage, aspectRatio = null) {
   const { naturalHeight, naturalWidth } = cropperImage.$image;
   const [a, , , d, e, f] = cropperImage.$getTransform();
   const centerX = naturalWidth / 2;
@@ -129,14 +151,19 @@ export function toSourceRectangle(selection, cropperImage) {
   const top = (selection.y - f - centerY) / d + centerY;
   const x = clamp(left, 0, naturalWidth);
   const y = clamp(top, 0, naturalHeight);
-  const width = clamp(left + selection.width / a, 0, naturalWidth) - x;
-  const height = clamp(top + selection.height / d, 0, naturalHeight) - y;
+  const overlap = {
+    x,
+    y,
+    width: clamp(left + selection.width / a, 0, naturalWidth) - x,
+    height: clamp(top + selection.height / d, 0, naturalHeight) - y,
+  };
+  const rect = aspectRatio === null ? overlap : fitAspectRatio(overlap, aspectRatio);
 
   return {
-    x: Math.round(x),
-    y: Math.round(y),
-    width: Math.round(width),
-    height: Math.round(height),
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
   };
 }
 
@@ -273,7 +300,7 @@ export function openCropDialog(file, settings, previousCrop, signal) {
         return;
       }
 
-      const rect = toSourceRectangle(selection, cropperImage);
+      const rect = toSourceRectangle(selection, cropperImage, activeRatio);
 
       if (rect.width === 0 || rect.height === 0) {
         return;

@@ -14,6 +14,8 @@ use yii2\extensions\filepond\file\EncodedFile;
 use yii2\extensions\filepond\tests\provider\EncodedFileUploadProvider;
 use yii2\extensions\filepond\tests\support\TestCase;
 
+use function array_fill;
+use function array_keys;
 use function array_map;
 use function file_put_contents;
 use function is_dir;
@@ -135,39 +137,23 @@ final class EncodedFileUploadTest extends TestCase
         );
     }
 
-    public function testFromUploadedFilesMatchesCropByNameAndSize(): void
+    public function testFromUploadedFilesCropsOnlyTheSecondOfTwoUploadsWithTheSameNormalizedName(): void
     {
         $files = EncodedFile::fromUploadedFiles(
             [
-                self::upload('a.png', 'abc', name: 'a'),
-                self::upload('b.png', 'abcd', name: 'b'),
-                self::upload('c.png', 'abc', name: 'c'),
-                self::upload('d.png', 'abc', name: 'd'),
+                self::upload('x%22y.png', 'abcd', name: 'first'),
+                self::upload('x%22y.png', 'wxyz', name: 'second'),
             ],
             self::json(
                 [
                     [
-                        'name' => 'kept.png',
-                        'size' => 3,
-                        'crop' => self::CROP,
-                    ],
-                    [
-                        'name' => 'b.png',
-                        'size' => 3,
-                        'crop' => self::CROP,
-                    ],
-                    [
-                        'name' => 'c.png',
-                        'size' => 3,
+                        'name' => 'x"y.png',
+                        'size' => 4,
                         'crop' => null,
                     ],
                     [
-                        'name' => 'd.png',
-                        'size' => 3,
-                    ],
-                    [
-                        'name' => 'a.png',
-                        'size' => 3,
+                        'name' => 'x%22y.png',
+                        'size' => 4,
                         'crop' => self::CROP,
                     ],
                 ],
@@ -175,14 +161,82 @@ final class EncodedFileUploadTest extends TestCase
         );
 
         self::assertSame(
-            ['a.png', 'b.png', 'c.png', 'd.png'],
-            array_map(static fn(EncodedFile $file): string => $file->name, $files),
-            'Files must keep the upload order.',
+            [[], ['crop' => self::CROP]],
+            array_map(static fn(EncodedFile $file): array => $file->metadata, $files),
+            'Only the second upload may carry the crop.',
         );
         self::assertSame(
-            [['crop' => self::CROP], [], [], []],
+            ['abcd', 'wxyz'],
+            array_map(static fn(EncodedFile $file): string => $file->getData(), $files),
+            'Files must keep the upload order.',
+        );
+    }
+
+    #[DataProviderExternal(EncodedFileUploadProvider::class, 'normalizedNames')]
+    public function testFromUploadedFilesPairsCropWithUploadWhoseNameChanged(string $clientName, string $phpName): void
+    {
+        $files = EncodedFile::fromUploadedFiles(
+            [self::upload($phpName, 'abc')],
+            self::json(
+                [
+                    [
+                        'name' => $clientName,
+                        'size' => 3,
+                        'crop' => self::CROP,
+                    ],
+                ],
+            ),
+        );
+
+        self::assertCount(
+            1,
+            $files,
+            'The upload must be returned.',
+        );
+        self::assertSame(
+            $phpName,
+            $files[0]->name,
+            'The name PHP received must be kept.',
+        );
+        self::assertSame(
+            ['x' => 1, 'y' => 2, 'width' => 3, 'height' => 4],
+            $files[0]->getCropRectangle(),
+            'The crop at the same position must be attached.',
+        );
+    }
+
+    public function testFromUploadedFilesPairsEntriesWithKeyedUploadsByPosition(): void
+    {
+        $files = EncodedFile::fromUploadedFiles(
+            [
+                'second' => self::upload('b.png', 'abcd', name: 'b'),
+                'first' => self::upload('a.png', 'abc', name: 'a'),
+            ],
+            self::json(
+                [
+                    [
+                        'name' => 'b.png',
+                        'size' => 4,
+                        'crop' => self::CROP,
+                    ],
+                    [
+                        'name' => 'a.png',
+                        'size' => 3,
+                        'crop' => null,
+                    ],
+                ],
+            ),
+        );
+
+        self::assertSame(
+            [0, 1],
+            array_keys($files),
+            'Files must form a list.',
+        );
+        self::assertSame(
+            [['crop' => self::CROP], []],
             array_map(static fn(EncodedFile $file): array => $file->metadata, $files),
-            'Only entries matching name and size may attach a crop.',
+            'Entries must follow the order of the given uploads.',
         );
     }
 
@@ -204,19 +258,27 @@ final class EncodedFileUploadTest extends TestCase
     public function testFromUploadedFilesWithoutCropInput(string|null $cropJson): void
     {
         $files = EncodedFile::fromUploadedFiles(
-            [self::upload('a.png', 'abc')],
+            [
+                'first' => self::upload('a.png', 'abc', name: 'a'),
+                'second' => self::upload('b.png', 'abcd', name: 'b'),
+            ],
             $cropJson,
         );
 
-        self::assertCount(
-            1,
-            $files,
-            'Every upload must be returned.',
+        self::assertSame(
+            [0, 1],
+            array_keys($files),
+            'Every upload must be returned as a list.',
         );
         self::assertSame(
-            [],
-            $files[0]->metadata,
+            [[], []],
+            array_map(static fn(EncodedFile $file): array => $file->metadata, $files),
             'Uploads without crop input carry no metadata.',
+        );
+        self::assertSame(
+            ['abc', 'abcd'],
+            array_map(static fn(EncodedFile $file): string => $file->getData(), $files),
+            'Files must keep the upload order.',
         );
     }
 
@@ -259,6 +321,92 @@ final class EncodedFileUploadTest extends TestCase
                 'JSON exception must be chained.',
             );
         }
+    }
+
+    public function testThrowInvalidArgumentExceptionWhenCropEntrySizeDiffersFromUpload(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage(
+            Message::CROP_INPUT_SIZE_MISMATCH->getMessage(1, 9, 'b.png', 3),
+        );
+
+        EncodedFile::fromUploadedFiles(
+            [
+                self::upload('a.png', 'abcd', name: 'a'),
+                self::upload('b.png', 'abc', name: 'b'),
+            ],
+            self::json(
+                [
+                    [
+                        'name' => 'a.png',
+                        'size' => 4,
+                        'crop' => null,
+                    ],
+                    [
+                        'name' => 'b.png',
+                        'size' => 9,
+                        'crop' => self::CROP,
+                    ],
+                ],
+            ),
+        );
+    }
+
+    #[DataProviderExternal(EncodedFileUploadProvider::class, 'countMismatches')]
+    public function testThrowInvalidArgumentExceptionWhenCropInputCountDiffersFromUploads(
+        int $entries,
+        int $uploads,
+    ): void {
+        $files = [];
+
+        for ($index = 0; $index < $uploads; $index++) {
+            $files[] = self::upload('a.png', 'abc', name: "upload-{$index}");
+        }
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage(
+            Message::CROP_INPUT_COUNT_MISMATCH->getMessage($entries, $uploads),
+        );
+
+        EncodedFile::fromUploadedFiles(
+            $files,
+            self::json(
+                array_fill(
+                    0,
+                    $entries,
+                    [
+                        'name' => 'a.png',
+                        'size' => 3,
+                        'crop' => self::CROP,
+                    ],
+                ),
+            ),
+        );
+    }
+
+    public function testThrowInvalidArgumentExceptionWhenCroppedUploadFailed(): void
+    {
+        $upload = self::upload('a.png', 'abc');
+
+        $upload->error = UPLOAD_ERR_PARTIAL;
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage(
+            Message::UPLOADED_FILE_ERROR->getMessage('a.png', UPLOAD_ERR_PARTIAL),
+        );
+
+        EncodedFile::fromUploadedFiles(
+            [$upload],
+            self::json(
+                [
+                    [
+                        'name' => 'a.png',
+                        'size' => 0,
+                        'crop' => self::CROP,
+                    ],
+                ],
+            ),
+        );
     }
 
     public function testThrowInvalidArgumentExceptionWhenUploadFailed(): void

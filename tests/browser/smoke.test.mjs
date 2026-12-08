@@ -3,9 +3,17 @@
  *
  * Serves `tests/browser/fixture.html` (the markup the widget renders) with `php -S`, whose router serves the bundled
  * PHP locales as JSON under `/locale/<code>` and echoes submitted forms as JSON, together with the result of
- * `EncodedFile::fromUploadedFiles()` for every multipart field posted with its crop field. The tests add files, edit
- * crops, reset forms and submit in multipart and encoded mode. Run with `npm run test:browser` after `npm run build`.
- * The Chromium binary is `CHROMIUM_PATH`, the Playwright browser when installed, or `/usr/bin/chromium`.
+ * `EncodedFile::fromUploadedFiles()` for every multipart field posted with its crop field and, for every upload, the
+ * MIME type detected from its content and whether its extension matches that type, as Yii's `file` validator checks.
+ * The tests add files by the file input, the browse button and dropping, edit crops, reset forms and submit in
+ * multipart and encoded mode. Responses to form submissions are read through Playwright routes before the page
+ * receives them, because the navigation that follows a submission discards the response body. Run with
+ * `npm run test:browser` after `npm run build`. The Chromium binary is `CHROMIUM_PATH`, the Playwright browser when
+ * installed, or `/usr/bin/chromium`.
+ *
+ * The router renders `/native`: three widgets in multipart mode, one inside a form, one inside it with
+ * `'options' => ['disabled' => true]` and one outside it with `'options' => ['form' => 'native']`, opened with and
+ * without JavaScript.
  *
  * The router also renders `/active-form`: a Yii `ActiveForm` with an encoded, required `multiple` widget, published by
  * the asset manager into the temporary workspace, with jQuery from the `jquery` dev dependency and `yii.js`,
@@ -54,9 +62,9 @@ if (str_starts_with($path, '/assets/')) {
     return true;
 }
 
-if ($path === '/active-form') {
-    require $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
-    require $_SERVER['DOCUMENT_ROOT'] . '/vendor/yiisoft/yii2/Yii.php';
+$createApplication = static function (string $scriptUrl): yii\\web\\Application {
+    require_once $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
+    require_once $_SERVER['DOCUMENT_ROOT'] . '/vendor/yiisoft/yii2/Yii.php';
 
     $bundles = ['yii\\web\\JqueryAsset' => ['sourcePath' => $_SERVER['DOCUMENT_ROOT'] . '/node_modules/jquery/dist']];
     $yiiAssets = getenv('YII_ASSETS');
@@ -67,7 +75,7 @@ if ($path === '/active-form') {
         }
     }
 
-    $app = new yii\\web\\Application([
+    return new yii\\web\\Application([
         'id' => 'browser-test',
         'basePath' => __DIR__,
         'vendorPath' => $_SERVER['DOCUMENT_ROOT'] . '/vendor',
@@ -78,10 +86,39 @@ if ($path === '/active-form') {
                 'cookieValidationKey' => 'browser-test',
                 'enableCsrfValidation' => false,
                 'scriptFile' => __FILE__,
-                'scriptUrl' => '/active-form',
+                'scriptUrl' => $scriptUrl,
             ],
         ],
     ]);
+};
+
+if ($path === '/native') {
+    $app = $createApplication('/native');
+    $view = $app->getView();
+    $widget = static fn (string $name, array $options): string => yii2\\extensions\\filepond\\FilePond::widget(
+        ['name' => "Upload[{$name}]", 'noAttribution' => true, 'options' => $options],
+    );
+
+    $view->beginPage();
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Native</title>';
+    echo '<link rel="icon" href="data:,">';
+    $view->head();
+    echo '</head><body>';
+    $view->beginBody();
+    echo '<form id="native" action="/echo" method="post" enctype="multipart/form-data">';
+    echo $widget('normal', ['id' => 'native-normal']);
+    echo $widget('locked', ['id' => 'native-locked', 'disabled' => true]);
+    echo '<button type="submit" id="native-submit">Send</button></form>';
+    echo $widget('outside', ['id' => 'native-outside', 'form' => 'native']);
+    $view->endBody();
+    echo '</body></html>';
+    $view->endPage();
+
+    return true;
+}
+
+if ($path === '/active-form') {
+    $app = $createApplication('/active-form');
 
     $model = new class () extends yii\\base\\Model {
         public $files;
@@ -180,6 +217,23 @@ foreach ($files as &$file) {
 require $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
 require $_SERVER['DOCUMENT_ROOT'] . '/vendor/yiisoft/yii2/Yii.php';
 
+// The check Yii's \`file\` and \`image\` validators apply with \`checkExtensionByMimeType\`.
+$detected = array_map(
+    static function ($upload) {
+        $mimeType = yii\\helpers\\FileHelper::getMimeType($upload->tempName, null, false);
+
+        return [
+            'name' => $upload->name,
+            'mimeType' => $mimeType,
+            'extensionMatches' => in_array(
+                strtolower($upload->extension),
+                yii\\helpers\\FileHelper::getExtensionsByMimeType($mimeType),
+                true,
+            ),
+        ];
+    },
+    yii\\web\\UploadedFile::getInstancesByName('Upload'),
+);
 $crops = [];
 
 foreach ($_POST as $form => $fields) {
@@ -198,7 +252,7 @@ foreach ($_POST as $form => $fields) {
 }
 
 header('Content-Type: application/json');
-echo json_encode(['post' => $_POST, 'files' => $files, 'crops' => $crops]);
+echo json_encode(['post' => $_POST, 'files' => $files, 'crops' => $crops, 'detected' => $detected]);
 `;
 
 let browser;
@@ -301,12 +355,27 @@ async function waitForEntries(id, count) {
 
 async function openEditor(id, index = 0) {
   // FilePond virtualizes the entries outside the viewport and renders the image view of an entry only once it is in the
-  // viewport, so the entry itself is scrolled into view before its edit button is looked up.
+  // viewport, so the entry itself is scrolled into view before its edit button is looked up. While the previews load,
+  // the list grows and FilePond renders the image views again: the button can be detached between Playwright's scroll
+  // and stability checks, or the entry can leave the viewport again. Each attempt therefore scrolls the entry into
+  // view, clicks the button from the page within a short timeout, and waits for the dialog.
   const entry = page.locator(`file-pond#${id} [part~="entry-list-item"]`).nth(index);
+  const dialog = page.locator('dialog.yii2-filepond-cropper[open]');
 
-  await entry.scrollIntoViewIfNeeded();
-  await entry.locator('[part~="media-button-edit"]').click();
-  await page.locator('dialog.yii2-filepond-cropper[open]').waitFor();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await entry.scrollIntoViewIfNeeded({ timeout: 5_000 });
+      await entry.locator('[part~="media-button-edit"]').evaluate((button) => button.click(), null, { timeout: 2_000 });
+      await dialog.waitFor({ timeout: 5_000 });
+
+      break;
+    } catch (error) {
+      if (attempt === 10) {
+        throw error;
+      }
+    }
+  }
+
   await page.waitForFunction(() => {
     const image = document.querySelector('dialog.yii2-filepond-cropper cropper-image')?.$image;
 
@@ -319,6 +388,85 @@ async function waitForPostedFiles(formId, field, count) {
     ([form, name, expected]) => new FormData(document.getElementById(form)).getAll(name).length === expected,
     [formId, field, count],
   );
+}
+
+/**
+ * Waits until a form posts exactly the files with the given names under `field`, and no other value.
+ */
+async function waitForPostedFileNames(formId, field, names) {
+  await page.waitForFunction(
+    ([form, name, expected]) => new FormData(document.getElementById(form))
+      .getAll(name)
+      .map((value) => (value instanceof File ? value.name : `value:${value}`))
+      .join('|') === expected,
+    [formId, field, names.join('|')],
+  );
+}
+
+async function entryNames(id) {
+  return page.evaluate((target) => document.getElementById(target).currentEntries.map((entry) => entry.name), id);
+}
+
+async function waitForEntryNames(id, names) {
+  await page.waitForFunction(
+    ([target, expected]) => document.getElementById(target).currentEntries.map((entry) => entry.name).join('|')
+      === expected,
+    [id, names.join('|')],
+  );
+}
+
+/**
+ * Chooses files with the browse button of the widget, through the file chooser the button opens.
+ */
+async function chooseFiles(id, files) {
+  const browse = page.locator(`file-pond#${id} [data-browse]`);
+
+  await browse.scrollIntoViewIfNeeded();
+
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), browse.click({ timeout: 5000 })]);
+
+  await chooser.setFiles(files);
+}
+
+/**
+ * Drags files over the widget and drops them with synthetic drag events, which FilePond reads on the document.
+ */
+async function dropFiles(id, files) {
+  const element = page.locator(`file-pond#${id}`);
+
+  await element.scrollIntoViewIfNeeded();
+
+  const box = await element.boundingBox();
+  const point = { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+  const specs = files.map(({ buffer, mimeType, name }) => ({ base64: buffer.toString('base64'), mimeType, name }));
+
+  await page.evaluate(async ([position, payloads]) => {
+    const transfer = new DataTransfer();
+
+    payloads.forEach(({ base64, mimeType, name }) => {
+      transfer.items.add(new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], name, { type: mimeType }));
+    });
+
+    const target = document.elementFromPoint(position.clientX, position.clientY);
+    const fire = (type) => target.dispatchEvent(
+      new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: transfer, ...position }),
+    );
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+    fire('dragenter');
+
+    for (let step = 0; step < 10; step++) {
+      fire('dragover');
+      await frame();
+    }
+
+    fire('drop');
+  }, [point, specs]);
+}
+
+async function applyCrop() {
+  await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__button--primary').click();
+  await page.locator('dialog.yii2-filepond-cropper').waitFor({ state: 'detached' });
 }
 
 const COVER_CROPPER = {
@@ -347,45 +495,85 @@ async function recreate(id, config) {
 }
 
 /**
- * Opens the ActiveForm page and waits until FilePond and the ActiveForm script are set up.
+ * Routes the POST requests to `pattern` that `accept` matches through Playwright, once the route is registered, and
+ * returns `{ next }`, where `next()` resolves with the first one: its request body and its JSON response, read before
+ * the page receives the response, or rejects after 15 seconds without one. Reading the response through the page
+ * instead races with the navigation that follows a form submission, which discards the response body.
+ */
+async function capturePost(pattern, accept = () => true, target = page) {
+  let resolveCapture;
+  const captured = new Promise((resolve) => {
+    resolveCapture = resolve;
+  });
+
+  await target.route(pattern, async (route) => {
+    const request = route.request();
+
+    if (request.method() !== 'POST' || !accept(request)) {
+      await route.fallback();
+
+      return;
+    }
+
+    const response = await route.fetch();
+    const body = await response.text();
+
+    resolveCapture({ json: JSON.parse(body), postData: request.postData() ?? '' });
+    await route.fulfill({ response, body });
+  });
+
+  return {
+    next: () => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`No POST to ${pattern} was captured.`)), 15_000);
+
+      captured.then((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      });
+    }),
+  };
+}
+
+function isAjaxValidation(request) {
+  return new URLSearchParams(request.postData() ?? '').has('ajax');
+}
+
+/**
+ * Opens the ActiveForm page, waits until FilePond and the ActiveForm script are set up, and returns the capture of its
+ * submission.
  */
 async function openActiveForm(query = '') {
+  const submission = await capturePost('**/active-form', (request) => !isAjaxValidation(request));
+
   await page.goto(`${baseUrl}/active-form${query}`);
   await page.waitForFunction(
     () => window.yii2FilePond.get('upload-files') !== null && window.jQuery('#upload-form').data('yiiActiveForm'),
   );
-}
 
-function isActiveFormPost(request, ajax) {
-  return request.url().endsWith('/active-form')
-    && request.method() === 'POST'
-    && new URLSearchParams(request.postData() ?? '').has('ajax') === ajax;
+  return { submission: submission.next };
 }
 
 /**
- * Clicks the submit button of the ActiveForm page and returns the encoded values of the AJAX validation request, as
- * serialized by jQuery, and the validation messages the server returned.
+ * Clicks the submit button of the ActiveForm page and returns the encoded values of the AJAX validation request it
+ * sends, as serialized by jQuery, and the validation messages the server returned. Validation requests sent before the
+ * click, such as those of `change` events, are not captured.
  */
 async function validateActiveForm() {
-  const [request] = await Promise.all([
-    page.waitForRequest((candidate) => isActiveFormPost(candidate, true)),
-    page.click('#save'),
-  ]);
-  const response = await request.response();
+  const { next } = await capturePost('**/active-form', isAjaxValidation);
 
-  return {
-    messages: await response.json(),
-    values: new URLSearchParams(request.postData()).getAll('Upload[files][]'),
-  };
+  await page.click('#save');
+
+  const { json, postData } = await next();
+
+  return { messages: json, values: new URLSearchParams(postData).getAll('Upload[files][]') };
 }
 
 async function submit(formId) {
-  const [response] = await Promise.all([
-    page.waitForResponse((candidate) => candidate.url().endsWith('/echo')),
-    page.evaluate((target) => document.getElementById(target).requestSubmit(), formId),
-  ]);
+  const { next } = await capturePost('**/echo');
 
-  return response.json();
+  await page.evaluate((target) => document.getElementById(target).requestSubmit(), formId);
+
+  return (await next()).json;
 }
 
 describe('yii2-filepond bundle', () => {
@@ -401,6 +589,7 @@ describe('yii2-filepond bundle', () => {
   });
 
   afterEach(async () => {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.close();
   });
 
@@ -953,7 +1142,7 @@ describe('yii2-filepond bundle', () => {
   });
 
   test('passes ActiveForm AJAX validation with an encoded file and posts it once', async () => {
-    await openActiveForm();
+    const form = await openActiveForm();
 
     const image = await createImage('photo.png', 40, 30);
 
@@ -961,7 +1150,6 @@ describe('yii2-filepond bundle', () => {
     await waitForValid('upload-files');
     await waitForPostedFiles('upload-form', 'Upload[files][]', 1);
 
-    const submitted = page.waitForResponse((response) => isActiveFormPost(response.request(), false));
     const { messages, values } = await validateActiveForm();
     const payload = JSON.parse(values[0]);
 
@@ -970,7 +1158,7 @@ describe('yii2-filepond bundle', () => {
     assert.deepEqual([payload.name, payload.type], ['photo.png', 'image/png']);
     assert.equal(Buffer.from(payload.data, 'base64').length, image.buffer.length);
 
-    const echo = await (await submitted).json();
+    const echo = (await form.submission()).json;
 
     assert.equal(echo.valid, true);
     assert.deepEqual(echo.post.Upload.files, values);
@@ -983,7 +1171,10 @@ describe('yii2-filepond bundle', () => {
 
     const submissions = [];
 
-    page.on('request', (request) => isActiveFormPost(request, false) && submissions.push(request.url()));
+    page.on(
+      'request',
+      (request) => request.method() === 'POST' && !isAjaxValidation(request) && submissions.push(request.url()),
+    );
 
     const { messages, values } = await validateActiveForm();
 
@@ -1000,17 +1191,17 @@ describe('yii2-filepond bundle', () => {
   });
 
   test('serializes the kept value of a seeded entry for ActiveForm AJAX validation', async () => {
-    await openActiveForm('?seeded=1');
+    const form = await openActiveForm('?seeded=1');
+
     await waitForEntries('upload-files', 1);
     await waitForPostedFiles('upload-form', 'Upload[files][]', 1);
 
-    const submitted = page.waitForResponse((response) => isActiveFormPost(response.request(), false));
     const { messages, values } = await validateActiveForm();
 
     assert.deepEqual(values, ['uploads/kept.png']);
     assert.deepEqual(messages, []);
 
-    const echo = await (await submitted).json();
+    const echo = (await form.submission()).json;
 
     assert.deepEqual(echo.post.Upload.files, ['uploads/kept.png']);
     assert.deepEqual(new URLSearchParams(echo.body).getAll('Upload[files][]'), ['uploads/kept.png']);
@@ -1083,6 +1274,373 @@ describe('yii2-filepond bundle', () => {
       recreated: true,
       restored: ['input', 'Upload[file]', true, 'image/*'],
     });
+    assert.deepEqual(errors, []);
+  });
+
+  for (const [clientName, phpName] of [
+    ['avatar.png', 'avatar.png'],
+    ['portrait"2026.png', 'portrait%222026.png'],
+    ['summer\\2026.png', '2026.png'],
+  ]) {
+    test(`crops the upload chosen as ${clientName} that PHP receives as ${phpName}`, async () => {
+      const image = { ...(await createImage('source.png', 120, 80)), name: clientName };
+
+      await addFiles('upload-file', [image]);
+      await waitForValid('upload-file');
+      await openEditor('upload-file');
+      await applyCrop();
+      await page.waitForFunction(() => document.getElementById('upload-file-crop').value !== '');
+      await waitForValid('upload-file');
+
+      const [field] = JSON.parse(await page.inputValue('#upload-file-crop'));
+      const echo = await submit('multipart');
+
+      assert.equal(field.name, clientName, 'The crop field lists the name the browser holds.');
+      assert.deepEqual(echo.files.Upload.name, { file: phpName }, 'PHP changes the client name.');
+      assert.deepEqual(echo.crops['Upload[file]'], [
+        {
+          md5: md5(image.buffer),
+          rect: {
+            x: Math.round(field.crop.rect.x),
+            y: Math.round(field.crop.rect.y),
+            width: Math.round(field.crop.rect.width),
+            height: Math.round(field.crop.rect.height),
+          },
+        },
+      ]);
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  test('crops only the second of two uploads that PHP receives with the same name', async () => {
+    const image = await createImage('source.png', 120, 80);
+    const first = { ...withMarker(image, '1'), name: 'x"y.png' };
+    const second = { ...withMarker(image, '2'), name: 'x%22y.png' };
+
+    await addFiles('upload-photos', [first, second]);
+    await waitForEntries('upload-photos', 2);
+    await waitForValid('upload-photos');
+    await waitForPostedFiles('gallery', 'Upload[photos][]', 2);
+
+    const order = await entryNames('upload-photos');
+    const cropped = order.indexOf('x%22y.png');
+
+    await openEditor('upload-photos', cropped);
+    await applyCrop();
+    await page.waitForFunction(() => document.getElementById('upload-photos-crop').value !== '');
+    await waitForValid('upload-photos');
+
+    const field = JSON.parse(await page.inputValue('#upload-photos-crop'));
+    const echo = await submit('gallery');
+    const buffers = order.map((name) => (name === first.name ? first : second).buffer);
+
+    assert.deepEqual(echo.files.Upload.name.photos, ['x%22y.png', 'x%22y.png'], 'PHP receives both with one name.');
+    assert.deepEqual(
+      echo.crops['Upload[photos]'].map(({ md5: hash, rect }) => [hash, rect !== null]),
+      buffers.map((buffer, index) => [md5(buffer), index === cropped]),
+      'Only the cropped file carries the rectangle.',
+    );
+    assert.equal(field[cropped].name, 'x%22y.png');
+    assert.deepEqual(errors, []);
+  });
+
+  for (const encoded of [false, true]) {
+    test(`names a PNG converted to WebP by imageTransform after its type (${encoded ? 'encoded' : 'multipart'})`, async () => {
+      const extensions = { ImageBitmapTransform: { type: 'image/webp' } };
+      const id = encoded ? 'upload-files' : 'upload-photos';
+
+      await page.evaluate(([target, config]) => window.yii2FilePond.create(target, config), [
+        id,
+        encoded
+          ? { encoded: true, extensions, noAttribution: true }
+          : { cropper: { ...COVER_CROPPER, inputId: 'upload-photos-crop' }, extensions, noAttribution: true },
+      ]);
+      await addFiles(id, [await createImage('photo.png', 120, 80)]);
+      await page.waitForFunction(
+        (target) => document.getElementById(target).currentEntries[0]?.file?.type === 'image/webp',
+        id,
+      );
+      await waitForValid(id);
+
+      if (encoded) {
+        await waitForPostedFiles('encoded', 'Upload[files][]', 1);
+
+        const echo = await submit('encoded');
+        const payload = JSON.parse(echo.post.Upload.files[0]);
+        const data = Buffer.from(payload.data, 'base64');
+
+        assert.deepEqual([payload.name, payload.type], ['photo.webp', 'image/webp']);
+        assert.deepEqual([data.subarray(0, 4).toString(), data.subarray(8, 12).toString()], ['RIFF', 'WEBP']);
+      } else {
+        await openEditor(id);
+        await applyCrop();
+        await page.waitForFunction(() => document.getElementById('upload-photos-crop').value !== '');
+        await waitForValid(id);
+
+        const [field] = JSON.parse(await page.inputValue('#upload-photos-crop'));
+        const echo = await submit('gallery');
+
+        assert.equal(field.name, 'photo.webp', 'The crop field lists the posted name.');
+        assert.deepEqual(echo.files.Upload.name.photos, ['photo.webp']);
+        assert.deepEqual(echo.detected, [{ name: 'photo.webp', mimeType: 'image/webp', extensionMatches: true }]);
+        assert.notEqual(echo.crops['Upload[photos]'][0].rect, null, 'The crop reaches the converted upload.');
+      }
+
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  for (const javaScriptEnabled of [false, true]) {
+    test(`posts the native inputs with their disabled state and form ${javaScriptEnabled ? 'once upgraded' : 'without JavaScript'}`, async () => {
+      const context = await browser.newContext({ javaScriptEnabled });
+      const native = await context.newPage();
+
+      try {
+        const { next } = await capturePost('**/echo', () => true, native);
+
+        await native.goto(`${baseUrl}/native`);
+
+        if (javaScriptEnabled) {
+          await native.waitForFunction(() => window.yii2FilePond?.get('native-outside') !== null);
+        }
+
+        const files = {
+          normal: { name: 'normal.txt', mimeType: 'text/plain', buffer: Buffer.from('normal') },
+          locked: { name: 'locked.txt', mimeType: 'text/plain', buffer: Buffer.from('locked') },
+          outside: { name: 'outside.txt', mimeType: 'text/plain', buffer: Buffer.from('outside') },
+        };
+        const selector = (name) => (javaScriptEnabled ? `file-pond#native-${name} input[type="file"]` : `#native-${name}`);
+        const state = await native.evaluate(
+          (upgraded) => ['normal', 'locked', 'outside'].map((name) => {
+            const element = document.getElementById(`native-${name}`);
+
+            return [element.localName, upgraded ? element.matches(':disabled') : element.disabled, element.form?.id];
+          }),
+          javaScriptEnabled,
+        );
+
+        await native.setInputFiles(selector('normal'), files.normal);
+        await native.setInputFiles(selector('outside'), files.outside);
+
+        if (!javaScriptEnabled) {
+          await native.setInputFiles(selector('locked'), files.locked);
+        } else {
+          await native.waitForFunction(() => {
+            const data = new FormData(document.getElementById('native'));
+
+            return data.getAll('Upload[normal]').length === 1 && data.getAll('Upload[outside]').length === 1;
+          });
+        }
+
+        await native.click('#native-submit');
+
+        const echo = (await next()).json;
+        const tag = javaScriptEnabled ? 'file-pond' : 'input';
+
+        assert.deepEqual(state, [
+          [tag, false, 'native'],
+          [tag, true, 'native'],
+          [tag, false, 'native'],
+        ]);
+        assert.deepEqual(echo.files.Upload.name, { normal: 'normal.txt', outside: 'outside.txt' });
+      } finally {
+        await native.unrouteAll({ behavior: 'ignoreErrors' });
+        await context.close();
+      }
+    });
+  }
+
+  test('posts a kept identifier that starts with data: verbatim in encoded mode', async () => {
+    await page.evaluate(() => window.yii2FilePond.create('upload-files', {
+      encoded: true,
+      entries: [
+        { name: 'keep', size: 0, type: 'text/plain', value: 'data:account-10' },
+        { name: 'saved', size: 0, type: 'text/plain', value: 'saved/1' },
+      ],
+      noAttribution: true,
+    }));
+    await waitForPostedFiles('encoded', 'Upload[files][]', 2);
+
+    const posted = await page.evaluate(() => new FormData(document.getElementById('encoded')).getAll('Upload[files][]'));
+
+    assert.deepEqual(posted, ['data:account-10', 'saved/1']);
+    assert.deepEqual(errors, []);
+  });
+
+  for (const method of ['requestSubmit', 'submit']) {
+    test(`leaves out the encoded values of an element disabled right before form.${method}()`, async () => {
+      await waitForEntries('upload-files', 1);
+      await waitForPostedFiles('encoded', 'Upload[files][]', 1);
+
+      const state = await page.evaluate(() => {
+        const element = document.getElementById('upload-files');
+        const form = document.getElementById('encoded');
+
+        element.setAttribute('disabled', '');
+
+        const disabled = new FormData(form).getAll('Upload[files][]');
+
+        element.removeAttribute('disabled');
+
+        return { disabled, enabled: new FormData(form).getAll('Upload[files][]') };
+      });
+
+      assert.deepEqual(state, { disabled: [], enabled: ['uploads/existing.png'] });
+
+      const { next } = await capturePost('**/echo');
+
+      await page.evaluate((name) => {
+        document.getElementById('upload-files').setAttribute('disabled', '');
+        document.getElementById('encoded')[name]();
+      }, method);
+
+      const { json } = await next();
+
+      assert.equal(json.post.Upload?.files, undefined, 'The disabled element posts nothing.');
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  test('leaves the encoded values of a disabled element out of the jQuery serialization', async () => {
+    await openActiveForm('?seeded=1');
+    await waitForEntries('upload-files', 1);
+    await waitForPostedFiles('upload-form', 'Upload[files][]', 1);
+
+    const serialized = await page.evaluate(() => {
+      const element = document.getElementById('upload-files');
+      const form = window.jQuery('#upload-form');
+
+      element.setAttribute('disabled', '');
+
+      const disabled = form.serializeArray().map(({ name }) => name);
+
+      element.removeAttribute('disabled');
+
+      return { disabled, enabled: form.serializeArray().map(({ name }) => name) };
+    });
+
+    assert.equal(serialized.disabled.includes('Upload[files][]'), false, 'A disabled element is not serialized.');
+    assert.equal(serialized.enabled.includes('Upload[files][]'), true, 'An enabled element is serialized.');
+    assert.deepEqual(errors, []);
+  });
+
+  test('keeps the square of a fixed 1:1 preset after zooming out of a wide image', async () => {
+    const image = await createImage('banner.png', 1200, 200);
+
+    await addFiles('upload-file', [image]);
+    await waitForValid('upload-file');
+    await openEditor('upload-file');
+
+    const zoomOut = page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__tool').first();
+
+    for (let step = 0; step < 8; step++) {
+      await zoomOut.click();
+    }
+
+    await applyCrop();
+    await page.waitForFunction(() => document.getElementById('upload-file-crop').value !== '');
+    await waitForValid('upload-file');
+
+    const [field] = JSON.parse(await page.inputValue('#upload-file-crop'));
+    const echo = await submit('multipart');
+    const [{ rect }] = echo.crops['Upload[file]'];
+
+    assert.equal(field.crop.aspectRatio, 1);
+    assert.equal(field.crop.rect.width, field.crop.rect.height, 'The editor posts a square.');
+    assert.ok(field.crop.rect.height <= 200, 'The square fits the image.');
+    assert.deepEqual([rect.width, rect.height], [field.crop.rect.width, field.crop.rect.height]);
+    assert.deepEqual(errors, []);
+  });
+
+  test('replaces the seeded entry of a single-file widget with a chosen file and restores it on reset', async () => {
+    await waitForEntries('upload-avatar', 1);
+    await chooseFiles('upload-avatar', [await createImage('photo.png', 300, 200)]);
+    await waitForEntryNames('upload-avatar', ['photo.png']);
+    await waitForValid('upload-avatar');
+    await openEditor('upload-avatar');
+    await applyCrop();
+    await page.waitForFunction(() => document.getElementById('upload-avatar-crop').value !== '');
+
+    const [field] = JSON.parse(await page.inputValue('#upload-avatar-crop'));
+
+    assert.equal(field.name, 'photo.png', 'The crop field lists the new file.');
+
+    await page.evaluate(() => document.getElementById('update').reset());
+    await waitForEntryNames('upload-avatar', ['kept.png']);
+    await page.waitForFunction(() => document.getElementById('upload-avatar-crop').value === '');
+
+    const second = await createImage('second.png', 200, 200);
+
+    await chooseFiles('upload-avatar', [second]);
+    await waitForEntryNames('upload-avatar', ['second.png']);
+    await waitForValid('upload-avatar');
+    await waitForPostedFileNames('update', 'Upload[avatar]', ['second.png']);
+
+    const echo = await submit('update');
+
+    assert.deepEqual(echo.post.Upload, { avatar_crop: '' }, 'The kept value is no longer posted.');
+    assert.deepEqual(echo.files.Upload.name, { avatar: 'second.png' });
+    assert.deepEqual(echo.files.Upload.tmp_name, { avatar: second.buffer.length });
+    assert.deepEqual(errors, []);
+  });
+
+  test('replaces the new file of a single-file widget with a dropped file and its crop', async () => {
+    await addFiles('upload-file', [await createImage('photo.png', 300, 200)]);
+    await waitForEntryNames('upload-file', ['photo.png']);
+    await waitForValid('upload-file');
+    await openEditor('upload-file');
+    await applyCrop();
+    await page.waitForFunction(() => document.getElementById('upload-file-crop').value !== '');
+
+    const dropped = await createImage('dropped.png', 200, 200);
+
+    await dropFiles('upload-file', [dropped]);
+    await waitForEntryNames('upload-file', ['dropped.png']);
+    await waitForValid('upload-file');
+    await page.waitForFunction(() => document.getElementById('upload-file-crop').value === '');
+    await waitForPostedFileNames('multipart', 'Upload[file]', ['dropped.png']);
+
+    const echo = await submit('multipart');
+
+    assert.deepEqual(echo.files.Upload.name, { file: 'dropped.png' });
+    assert.deepEqual(echo.post.Upload, { file_crop: '' }, 'The crop of the replaced file is gone.');
+    assert.deepEqual(errors, []);
+  });
+
+  test('replaces the kept value of a single-file encoded widget', async () => {
+    await recreate('upload-file', {
+      encoded: true,
+      entries: [{ name: 'kept.png', size: 68, type: 'image/png', value: 'uploads/kept.png' }],
+      noAttribution: true,
+    });
+    await waitForEntries('upload-file', 1);
+    await waitForPostedFiles('multipart', 'Upload[file]', 1);
+    await chooseFiles('upload-file', [await createImage('photo.png', 40, 30)]);
+    await waitForEntryNames('upload-file', ['photo.png']);
+    await page.waitForFunction(() => {
+      const values = new FormData(document.getElementById('multipart')).getAll('Upload[file]');
+
+      return values.length === 1 && values[0].startsWith('{');
+    });
+    await waitForValid('upload-file');
+
+    const echo = await submit('multipart');
+
+    assert.equal(JSON.parse(echo.post.Upload.file).name, 'photo.png', 'Only the payload of the new file is posted.');
+    assert.equal(echo.files.Upload, undefined);
+    assert.deepEqual(errors, []);
+  });
+
+  test('keeps FilePond preventing additions to a full list that accepts several files', async () => {
+    await page.evaluate(() => {
+      document.getElementById('upload-photos').maxFiles = 2;
+    });
+    await addFiles('upload-photos', [await createImage('a.png', 20, 20), await createImage('b.png', 30, 20)]);
+    await waitForEntries('upload-photos', 2);
+    await page.waitForFunction(
+      () => document.getElementById('upload-photos').shadowRoot.querySelector('[data-browse]')?.disabled === true,
+    );
+
     assert.deepEqual(errors, []);
   });
 });

@@ -25,9 +25,10 @@ The widget wraps a native file input in a `<file-pond>` element, registers `File
 `document.getElementById('w0')` target the `<file-pond>` element.
 
 `options` renders on `<file-pond>`: `id` sets the input id, `class` is added to `filepond` (`form-control` is dropped,
-because the input it styles is removed), and other attributes are copied as given. Set the file name, multiple
-selection, and required state with `name`, `multiple`, and `required`; `name`, `multiple`, `placeholder`, `required`,
-and `value` keys in `options` are ignored.
+because the input it styles is removed), and other attributes are copied as given. `disabled` and `form` also render on
+the input, so the input is disabled, or posts with the named form, before FilePond upgrades the element and without
+JavaScript. Set the file name, multiple selection, and required state with `name`, `multiple`, and `required`; `name`,
+`multiple`, `placeholder`, `required`, and `value` keys in `options` are ignored.
 
 ## Property reference
 
@@ -66,10 +67,12 @@ omit it. FilePond's default extensions, which include `FileMimeTypeValidator` an
 entries, including an empty list the user never touched, blocks form submission even without `required`.
 
 `imageTransform` re-encodes every image in the browser before it is posted, for example
-`['width' => 1600, 'type' => 'image/webp']`, so the server no longer receives the original file or its EXIF data.
-`imageResolution` rejects images outside `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `minResolution`,
-`maxResolution`, `minAspectRatio`, or `maxAspectRatio`. `rename` takes `FileNameTransform` options such as
-`sanitizeName` or `renameEntry` callbacks; `[]` enables the transform with FilePond's defaults.
+`['width' => 1600, 'type' => 'image/webp']`, so the server no longer receives the original file or its EXIF data. When
+the output type differs from the source type, the posted name takes the extension of the output type: `photo.png`
+becomes `photo.webp`, and JPEG output takes `.jpg`. `imageResolution` rejects images outside `minWidth`, `maxWidth`,
+`minHeight`, `maxHeight`, `minResolution`, `maxResolution`, `minAspectRatio`, or `maxAspectRatio`. `rename` takes
+`FileNameTransform` options such as `sanitizeName` or `renameEntry` callbacks; `[]` enables the transform with
+FilePond's defaults.
 
 ## Submission modes
 
@@ -87,11 +90,14 @@ them with `EncodedFileValidator`. The form needs no multipart encoding in this m
 third of the file size.
 
 In encoded mode the widget keeps one `<input type="hidden">` per posted value, payloads and kept values alike, right
-after the `<file-pond>` element, in list order. Each input carries the input name, the element's `form` attribute and
-its `disabled` state, and `destroy()` removes them. The element itself posts nothing, so every value is posted once, and
+after the `<file-pond>` element, in list order. Only new files are encoded; a kept value is posted as given, also when
+it starts with `data:`. Each input carries the input name, the element's `form` attribute and its `disabled` state, and
+`destroy()` removes them. The disabled state applies as soon as the `disabled` attribute changes, so disabling the
+element right before `form.requestSubmit()`, `form.submit()` or a serializer leaves its values out; a changed name or
+`form` attribute applies on the next microtask. The element itself posts nothing, so every value is posted once, and
 serializers that read only `input`, `select` and `textarea` fields see the values too: ActiveForm AJAX validation
-(`enableAjaxValidation`) sends them with the rest of the form. In multipart mode the files are posted by the element and
-AJAX validation cannot send them.
+(`enableAjaxValidation`) sends them with the rest of the form, see [encoded mode](uploads.md#encoded-mode) for the
+client script it needs. In multipart mode the files are posted by the element and AJAX validation cannot send them.
 
 Both modes produce `EncodedFile` objects on the server, so `ImageCropper` and `FileSaver` handle either mode; see the
 [upload guide](uploads.md).
@@ -107,17 +113,19 @@ state in source image pixels,
 ```
 
 where `aspectRatio` is the active preset as width divided by height, or `null` for a free selection. Reopening the
-editor restores the rectangle and its preset.
+editor restores the rectangle and its preset. With a fixed preset, a selection that extends past the image, for example
+after zooming out, yields the largest rectangle with the preset ratio inside the image, centered on the overlap.
 
 - In multipart mode the widget renders a hidden input whose value is a JSON array of `{name, size, crop}` objects, one
-  per new file in list order, which is the upload order, with `crop` set to `null` for a file that was not cropped. Kept
-  entries are not listed, and the value stays empty while no file is cropped. Its name derives from the input name:
-  `avatar` becomes `avatar_crop` and `Upload[avatar]` becomes `Upload[avatar_crop]` (also for `multiple` inputs). Set
-  `cropInputName` to choose another name, for example a model attribute: `Html::getInputName($model, 'avatarCrop')`.
-  `EncodedFile::fromUploadedFiles()` gives each upload the next unused object with the same client name and size, so two
-  uploads that share both keep their own crop. A string `form` in `options` is rendered on this input as well, so a
-  widget placed outside its `<form>` and associated with it by `'options' => ['form' => 'upload-form']` posts the crop
-  with the files.
+  per posted file in list order, which is the upload order, with the name and size of the posted file and `crop` set to
+  `null` for a file that was not cropped. Kept entries are not listed, and the value stays empty while no file is
+  cropped. Its name derives from the input name: `avatar` becomes `avatar_crop` and `Upload[avatar]` becomes
+  `Upload[avatar_crop]` (also for `multiple` inputs). Set `cropInputName` to choose another name, for example a model
+  attribute: `Html::getInputName($model, 'avatarCrop')`. `EncodedFile::fromUploadedFiles()` pairs the objects with the
+  uploads by position, because PHP may change client names, and throws `InvalidArgumentException` when their number, or
+  the size at a position, does not match. A string `form` in `options` is rendered on this input as well, so a widget
+  placed outside its `<form>` and associated with it by `'options' => ['form' => 'upload-form']` posts the crop with the
+  files.
 - In encoded mode the crop state travels in the payload's `metadata.crop`, and no hidden input is rendered.
 
 `ImageCropper` applies the rectangle on the server.
@@ -180,8 +188,8 @@ Kept files therefore arrive as plain strings in `$_POST` next to the new uploads
 (encoded). Treat them as untrusted: compare each with the identifiers of the record the user is authorized to edit, and
 never use one as a path. See [update forms](uploads.md#update-forms-and-kept-files).
 
-In single-file mode the list is full while a seeded entry is shown, so the user removes the kept file before choosing a
-new one.
+In single-file mode a file the user chooses or drops replaces the entry in the list, seeded or new, as in FilePond 4,
+together with its crop; the replaced kept value is no longer posted. A `multiple` widget keeps FilePond 5's behavior.
 
 Resetting the form, with a reset button or `form.reset()`, lists the seeded entries again and removes new files and
 their crops, so the kept values post as on load. The entries return in a task queued after the reset, not before
@@ -303,9 +311,11 @@ The bundle adds one global, `window.yii2FilePond`:
 - `create(id, config)` configures the `<file-pond>` element of the input `id`, replacing an existing instance with the
   same id, and returns the element. The widget calls it with the configuration built in PHP.
 - `get(id)` returns the `<file-pond>` element, or `null`.
-- `destroy(id)` removes the element, restores the original file input, and returns whether an instance existed. The
-  element's own attributes, such as `class`, `form`, `style`, `data-*` and `aria-*`, are kept for the element that a
-  later `create(id, config)` builds; this also applies when `create()` replaces an instance.
+- `destroy(id)` removes the element, restores its original file input, and returns whether an instance existed. For an
+  element inserted after the first `create()`, for example by PJAX with the id of an earlier element, the input is
+  rebuilt from the element's own `id`, `name`, `accept`, `required`, `disabled` and `multiple` state. The element's own
+  attributes, such as `class`, `form`, `style`, `data-*` and `aria-*`, are kept for the element that a later
+  `create(id, config)` builds; this also applies when `create()` replaces an instance.
 
 The element exposes FilePond's own API, such as `currentEntries`, and dispatches DOM events such as `change` and
 `entrieschange`; see [the JavaScript example](examples.md#accessing-the-element-from-javascript).

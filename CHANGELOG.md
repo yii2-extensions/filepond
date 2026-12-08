@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - feat!: migrate to FilePond 5 with a prebuilt bundle, multipart uploads by default and server-side crop; see `UPGRADE.md`.
 - fix: include encoded FilePond values in ActiveForm AJAX validation requests.
+- fix: pair multipart crops by position, keep crop ratios, replace single-file entries, harden the FilePond 5 runtime and ship bundled MIT licenses.
 
 ## 0.2.2 December 3, 2026
 
