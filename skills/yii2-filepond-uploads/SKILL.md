@@ -150,9 +150,10 @@ These look like bugs and are package contracts; do not "fix" them in package or 
   `navigator.pdfViewerEnabled` is not `true` (mobile browsers, a viewer turned off) or a policy that refuses `blob:`
   frames leaves every chosen PDF as a plain entry. The preview frame is not sandboxed and not in the tab order.
 - A paste reaches only the widget that has the keyboard focus (FilePond 4 added it to every widget), and is left to the
-  page, not cancelled, while another control or nothing has the focus, the widget is disabled, a `multiple` list is
-  full, or the clipboard holds no file. While the crop editor is open its dialog has the focus; when it closes, the
-  focus returns to the entry's edit button, or to the widget, so the next paste goes to that widget.
+  page, not cancelled, while another control or nothing has the focus, the widget is disabled, or the clipboard holds no
+  file. `maxFiles` does not block a paste: the files are added and the list fails the count validation, as for chosen
+  files. While the crop editor is open its dialog has the focus; when it closes, the focus returns to the entry's edit
+  button, or to the widget, so the next paste goes to that widget.
 - Crop editor labels, the PDF preview label and the `EncodedFileValidator` message use the `yii.filepond` category. The
   package `Bootstrap` registers it through Composer `extra.bootstrap` unless the application already configures it; an
   application that does not load `@vendor/yiisoft/extensions.php` must register the category, or the widget and

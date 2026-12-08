@@ -265,8 +265,10 @@ drop area opens no file dialog; only the browse button does.
   the widget has the focus.
 - A pasted file follows the rules of a chosen file: validation, `imageTransform`, the crop editor, the PDF preview, and
   both submission modes. In single-file mode it replaces the entry, seeded or new, and of several pasted files only the
-  first is kept. A `multiple` widget adds the files at the end of the list; `maxFiles` keeps the files that fit, and
-  once the list is full a paste is left to the page.
+  first is kept. A `multiple` widget adds the files at the end of the list. `maxFiles` does not stop them: as for chosen
+  files, the files are added and the list fails the count validation. Only the `max-files` attribute of the
+  `<file-pond>` element, which the widget does not set, limits what is added; with it, the files that fit are kept and a
+  paste into a full list is left to the page.
 - A disabled widget, through `options['disabled']` or a disabled `<fieldset>`, ignores paste, even when it has the
   focus.
 - While the crop editor is open, the focus is in its dialog, so a paste is left to the page. When the editor closes, the
