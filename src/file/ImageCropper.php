@@ -524,7 +524,7 @@ final readonly class ImageCropper
      * @param Closure(int, int): array{int, int} $source Returns the coordinates of the pixel of `$image` that the new
      * pixel at the given coordinates copies.
      *
-     * @return GdImage|false New image, or `false` when GD cannot create it.
+     * @return false|GdImage New image, or `false` when GD cannot create it.
      */
     private static function repaint(GdImage $image, int $width, int $height, Closure $source): GdImage|false
     {
