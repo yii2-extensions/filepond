@@ -1,12 +1,13 @@
 /**
  * FilePond 5 runtime for yii2-extensions/filepond.
  *
- * `tools/build-assets.mjs` bundles this module, FilePond, Cropper.js and the cropper extension into one script that
- * adds only `window.yii2FilePond`. The server renders `<file-pond><input type="file" id="..."></file-pond>` and calls
- * `yii2FilePond.create(id, config)`. The runtime defines the `<file-pond>` element once and configures each element on
- * its own: extensions from an explicit registry, the entry template, the locale, seeded entries and their restoration on
- * form reset, the replacement of the entry of a single-file element, encoded submission through hidden inputs, the crop
- * companion field and the `files` list read by Yii's client-side file validation.
+ * `tools/build-assets.mjs` bundles this module, FilePond, Cropper.js, the cropper extension and the PDF preview into
+ * one script that adds only `window.yii2FilePond`. The server renders
+ * `<file-pond><input type="file" id="..."></file-pond>` and calls `yii2FilePond.create(id, config)`. The runtime
+ * defines the `<file-pond>` element once and configures each element on its own: extensions from an explicit registry,
+ * the entry template, the locale, seeded entries and their restoration on form reset, the replacement of the entry of a
+ * single-file element, encoded submission through hidden inputs, the crop companion field and the `files` list read by
+ * Yii's client-side file validation.
  */
 import { createExtension, defineFilePond } from 'filepond';
 import { DataURLStore } from 'filepond/extensions/data-url-store.js';
@@ -26,6 +27,7 @@ import { locale as defaultLocale } from 'filepond/locales/en-gb.js';
 import { appendEntryImageView, createFilePondEntryList, withNodeTree } from 'filepond/templates';
 import { getExtensionFromMimeType, getFilenameWithoutExtension, updateFilename } from 'filepond/utils';
 import { CropperTransform } from '../cropper/filepond-cropper.js';
+import { PdfPreview, appendEntryPdfView, toDocumentUrl } from '../pdf/filepond-pdf-preview.js';
 
 /**
  * Returns a copy of a FilePond extension whose instances receive an adapted extension context and adapted props. The
@@ -363,34 +365,42 @@ export function mirrorValues(element) {
 export const STORE_NODES = Object.freeze(['entry-store-state', 'file-store-spring']);
 
 /**
- * Creates the entry list template: the default list plus the image view with its edit button. Encoded mode drops the
- * {@link STORE_NODES}, because storing, "upload complete" and undo do not apply to a value posted with the form.
+ * Creates the entry list template: the default list plus the image view with its edit button, and the PDF view when
+ * `pdfPreview` is set. Encoded mode drops the {@link STORE_NODES}, because storing, "upload complete" and undo do not
+ * apply to a value posted with the form.
  *
  * @param {boolean} encoded Whether the element posts encoded values.
+ * @param {Object|null} [pdfPreview] PDF preview options, see `appendEntryPdfView()`, or `null` for no PDF view.
  * @returns {Array} Entry list template.
  */
-export function createTemplate(encoded) {
+export function createTemplate(encoded, pdfPreview = null) {
   const template = appendEntryImageView(createFilePondEntryList(), { enableReset: false });
 
   if (encoded) {
     STORE_NODES.forEach((key) => withNodeTree(template).remove(key));
   }
 
-  return template;
+  return pdfPreview ? appendEntryPdfView(template, pdfPreview) : template;
 }
 
 /**
- * Converts a seeded file `{ name, size, type, poster, value }` into a FilePond entry that posts `value` and shows
- * `poster` (an absolute URL) as its image.
+ * Converts a seeded file `{ name, size, type, poster, pdf, value }` into a FilePond entry that posts `value`, shows
+ * `poster` (an absolute URL) as its image and keeps `pdf`, when it is an `http:` or `https:` URL, as the document the
+ * PDF view shows. Any other `pdf` value is dropped.
  *
  * @param {Object} file Seeded file.
  * @returns {Object} FilePond entry.
  */
-export function toEntry({ poster, value, ...file }) {
+export function toEntry({ pdf, poster, value, ...file }) {
   const entry = { ...file, state: { value } };
+  const src = toDocumentUrl(pdf);
 
   if (poster) {
     entry.extensionState = { EntryListView: { poster } };
+  }
+
+  if (src !== null) {
+    entry.extensionState = { ...entry.extensionState, PdfPreview: { src } };
   }
 
   return entry;
@@ -441,14 +451,14 @@ export function createReplacingExtensions(element) {
 
 /**
  * Resolves the extension list of an element: the configured registry extensions in configuration order, then the
- * cropper (after every configured transform, so it edits the transformed file) and the encoded store.
+ * cropper (after every configured transform, so it edits the transformed file), the PDF preview and the encoded store.
  *
  * @param {Object} config Widget configuration.
  * @returns {Array} Extension tuples for the `extensions` property.
  * @throws {Error} When an extension is not in the registry.
  */
 export function createExtensions(config) {
-  const { cropper, encoded, extensions } = config;
+  const { cropper, encoded, extensions, pdfPreview } = config;
   const list = Object.entries(extensions ?? {}).map(([name, options]) => {
     if (!Object.hasOwn(EXTENSIONS, name)) {
       throw new Error(`FilePond extension "${name}" is not supported.`);
@@ -462,6 +472,10 @@ export function createExtensions(config) {
     const { inputId, ...options } = cropper;
 
     list.push([CropperTransform, options]);
+  }
+
+  if (pdfPreview) {
+    list.push(PdfPreview);
   }
 
   if (encoded === true) {
@@ -673,7 +687,7 @@ function configure(element, config, extensions, cropField) {
   }
 
   element.extensions = list;
-  element.EntryListView = { template: createTemplate(encoded) };
+  element.EntryListView = { template: createTemplate(encoded, config.pdfPreview) };
 
   // Encoded payloads carry their crop in `metadata`; the crop field belongs to multipart mode.
   if (cropField !== null && !encoded) {
@@ -738,8 +752,8 @@ export function destroy(id) {
  * The input may be wrapped in `<file-pond>` by the server or bare, in which case it is wrapped in an element with the
  * class `filepond`, or with the attributes its previous element had when it was destroyed. Configuration keys:
  * `extensions` (`{ name: options }` from the registry), `cropper` (`CropperTransform` props plus `inputId` of the crop
- * field, which multipart mode writes, see {@link syncCropField}), `encoded`, `entries`, `locale`, `noAttribution` and
- * `workersUrl`.
+ * field, which multipart mode writes, see {@link syncCropField}), `pdfPreview` (`{ height, labels }` of the PDF view,
+ * or `null`), `encoded`, `entries`, `locale`, `noAttribution` and `workersUrl`.
  *
  * @param {string} id Input id.
  * @param {Object} [config] Widget configuration.

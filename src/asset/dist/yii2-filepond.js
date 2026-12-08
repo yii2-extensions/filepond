@@ -17533,6 +17533,125 @@
     })
   });
 
+  // src/asset/pdf/filepond-pdf-preview.js
+  var PDF_TYPE = "application/pdf";
+  var DEFAULT_HEIGHT = 320;
+  var DEFAULT_LABELS2 = Object.freeze({ title: "PDF preview" });
+  var VIEWER_PARAMETERS = "toolbar=0&view=FitH";
+  var liveUrls = /* @__PURE__ */ new Set();
+  var blobFramesBlocked = false;
+  function isViewerEnabled() {
+    return globalThis.navigator?.pdfViewerEnabled === true;
+  }
+  function isPdfFile(file) {
+    return file instanceof File && file.type === PDF_TYPE;
+  }
+  function toDocumentUrl(value) {
+    if (typeof value !== "string" || value === "") {
+      return null;
+    }
+    let url;
+    try {
+      url = new URL(value, document.baseURI);
+    } catch {
+      return null;
+    }
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  }
+  function toViewerUrl(url) {
+    return url.includes("#") ? url : `${url}#${VIEWER_PARAMETERS}`;
+  }
+  function previewUrl(entry) {
+    const src = entry.extensionState?.PdfPreview?.src;
+    if (!isViewerEnabled() || typeof src !== "string") {
+      return null;
+    }
+    if (entry.file === void 0) {
+      return entry.type === PDF_TYPE ? src : null;
+    }
+    return isPdfFile(entry.file) && liveUrls.has(src) ? src : null;
+  }
+  function createPdfSettings(options) {
+    const height = Number(options?.height);
+    return {
+      height: Number.isFinite(height) && height > 0 ? height : DEFAULT_HEIGHT,
+      labels: { ...DEFAULT_LABELS2, ...options?.labels }
+    };
+  }
+  function appendEntryPdfView(template, options) {
+    const { height, labels } = createPdfSettings(options);
+    t6(template).find("entry").append({
+      if: {
+        test: ({ entry }) => previewUrl(entry) !== null,
+        then: {
+          key: "entry-pdf-preview",
+          tag: "iframe",
+          attrs: ({ entry }) => ({
+            part: "entry-pdf-preview",
+            title: labels.title,
+            height: `${height}`,
+            tabindex: "-1",
+            loading: "lazy",
+            src: toViewerUrl(previewUrl(entry))
+          })
+        }
+      }
+    });
+    return template;
+  }
+  function revoke(url) {
+    liveUrls.delete(url);
+    URL.revokeObjectURL(url);
+  }
+  function blocksBlobFrames({ blockedURI, disposition, effectiveDirective }) {
+    return disposition === "enforce" && effectiveDirective === "frame-src" && /^blob(:|$)/.test(blockedURI);
+  }
+  var PdfPreview = z8({
+    name: "PdfPreview",
+    type: "resource",
+    props: {},
+    factory: (_13, { getEntries, on: on3, setEntryExtensionState }) => {
+      const previews = /* @__PURE__ */ new Map();
+      function release(id) {
+        const url = previews.get(id);
+        if (url !== void 0) {
+          previews.delete(id);
+          revoke(url);
+        }
+      }
+      function track(entry) {
+        release(entry.id);
+        if (blobFramesBlocked || !isViewerEnabled() || !isPdfFile(entry.file)) {
+          return;
+        }
+        const url = URL.createObjectURL(entry.file);
+        liveUrls.add(url);
+        previews.set(entry.id, url);
+        setEntryExtensionState(entry, { src: url });
+      }
+      function onViolation(event) {
+        if (!blocksBlobFrames(event)) {
+          return;
+        }
+        blobFramesBlocked = true;
+        getEntries().filter((entry) => previews.has(entry.id)).forEach((entry) => {
+          release(entry.id);
+          setEntryExtensionState(entry, { src: null });
+        });
+      }
+      const unsubscribe = [on3("updateEntryData", track), on3("removeEntry", ({ entry }) => release(entry.id))];
+      document.addEventListener("securitypolicyviolation", onViolation);
+      getEntries().forEach(track);
+      return {
+        destroy() {
+          document.removeEventListener("securitypolicyviolation", onViolation);
+          unsubscribe.forEach((stop) => stop());
+          [...previews.keys()].forEach(release);
+        }
+      };
+    }
+  });
+
   // src/asset/widget/filepond-widget.js
   function adaptExtension(extension, { context, props }) {
     return Object.defineProperties(
@@ -17716,17 +17835,21 @@
     };
   }
   var STORE_NODES = Object.freeze(["entry-store-state", "file-store-spring"]);
-  function createTemplate2(encoded) {
+  function createTemplate2(encoded, pdfPreview = null) {
     const template = ge2(Tt2(), { enableReset: false });
     if (encoded) {
       STORE_NODES.forEach((key) => t6(template).remove(key));
     }
-    return template;
+    return pdfPreview ? appendEntryPdfView(template, pdfPreview) : template;
   }
-  function toEntry({ poster, value, ...file }) {
+  function toEntry({ pdf, poster, value, ...file }) {
     const entry = { ...file, state: { value } };
+    const src = toDocumentUrl(pdf);
     if (poster) {
       entry.extensionState = { EntryListView: { poster } };
+    }
+    if (src !== null) {
+      entry.extensionState = { ...entry.extensionState, PdfPreview: { src } };
     }
     return entry;
   }
@@ -17753,7 +17876,7 @@
     ];
   }
   function createExtensions(config) {
-    const { cropper, encoded, extensions } = config;
+    const { cropper, encoded, extensions, pdfPreview } = config;
     const list = Object.entries(extensions ?? {}).map(([name, options]) => {
       if (!Object.hasOwn(EXTENSIONS, name)) {
         throw new Error(`FilePond extension "${name}" is not supported.`);
@@ -17763,6 +17886,9 @@
     if (cropper) {
       const { inputId, ...options } = cropper;
       list.push([CropperTransform, options]);
+    }
+    if (pdfPreview) {
+      list.push(PdfPreview);
     }
     if (encoded === true) {
       list.push([y13, { shouldStore: () => true }]);
@@ -17879,7 +18005,7 @@
       list.push(extension);
     }
     element.extensions = list;
-    element.EntryListView = { template: createTemplate2(encoded) };
+    element.EntryListView = { template: createTemplate2(encoded, config.pdfPreview) };
     if (cropField !== null && !encoded) {
       controllers.push(syncCropField(element, cropField));
     }

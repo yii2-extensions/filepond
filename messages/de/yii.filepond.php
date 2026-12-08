@@ -24,6 +24,7 @@ return [
     'Cancel' => 'Abbrechen',
     'Edit image' => 'Bild bearbeiten',
     'Free' => 'Frei',
+    'PDF preview' => 'PDF-Vorschau',
     'Reset' => 'Zurücksetzen',
     'The uploaded file is not a valid FilePond payload.' => 'Die hochgeladene Datei ist keine gültige FilePond-Nutzlast.',
     'Zoom in' => 'Vergrößern',

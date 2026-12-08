@@ -113,6 +113,29 @@ With `multiple`, the input name receives the `[]` suffix (`documents[]`, or `Mod
 user adds a file. FilePond marks files outside the type, size, or count limits as invalid. Server validation must repeat
 these limits.
 
+## Multiple documents with PDF previews
+
+```php
+use yii2\extensions\filepond\FilePond;
+
+echo FilePond::widget(
+    [
+        'name' => 'documents',
+        'acceptedFileTypes' => ['application/pdf'],
+        'maxFiles' => 5,
+        'maxTotalFileSize' => '20MB',
+        'multiple' => true,
+        'pdfPreview' => true,
+        'pdfPreviewHeight' => 400,
+    ],
+);
+```
+
+Each chosen PDF opens in the browser's built-in viewer inside its entry, 400 pixels tall, from an object URL of the
+local file that is revoked when the entry goes away. Browsers without an inline PDF viewer, such as mobile browsers,
+list the plain entry. To preview a stored document on an update form, give its seeded entry a `pdf` URL; see
+[PDF preview](configuration.md#pdf-preview), which also lists the Content Security Policy the frame needs.
+
 ## Image transform and resolution
 
 ```php

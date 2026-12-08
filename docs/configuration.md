@@ -52,6 +52,8 @@ JavaScript. Set the file name, multiple selection, and required state with `name
 | `minFileSize`       | `int\|string\|null`          | `null`  | `FileSizeValidator` `minSize`                            |
 | `multiple`          | `bool`                       | `false` | `multiple` attribute; the input name receives `[]`       |
 | `noAttribution`     | `bool`                       | `false` | Hides the FilePond attribution link                      |
+| `pdfPreview`        | `bool`                       | `false` | Package `PdfPreview` extension (browser PDF viewer)      |
+| `pdfPreviewHeight`  | `int`                        | `320`   | PDF preview height in CSS pixels                         |
 | `rename`            | `array<string, mixed>\|null` | `null`  | `FileNameTransform` options                              |
 | `required`          | `bool`                       | `false` | `required` attribute                                     |
 | `workersUrl`        | `string\|null`               | `null`  | `workersURL`; `null` keeps `blob:` workers               |
@@ -164,6 +166,61 @@ combine `'cropAspectRatio' => '1:1'` with `'cropper' => ['aspectRatios' => ['1:1
 The editor does not open for SVG files. When `imageTransform` is also configured, the editor shows the transformed image
 and the rectangle refers to the posted, transformed file.
 
+## PDF preview
+
+`pdfPreview` shows each PDF entry in the browser's built-in PDF viewer, inside the entry below its name, size and
+status, `pdfPreviewHeight` CSS pixels tall (320 by default):
+
+```php
+use yii2\extensions\filepond\FilePond;
+
+echo FilePond::widget(
+    [
+        'name' => 'contract',
+        'acceptedFileTypes' => ['application/pdf'],
+        'pdfPreview' => true,
+        'pdfPreviewHeight' => 480,
+    ],
+);
+```
+
+A `pdfPreviewHeight` of zero or less throws `InvalidConfigException` from `init()`.
+
+- Only entries of type `application/pdf` are shown. The browser derives the type of a chosen file from its extension, so
+  a file named `.pdf` that the browser reports with another type, or with none, keeps the plain entry. The preview never
+  proves the content is a PDF; validate the bytes on the server.
+- A chosen file is shown from a `blob:` object URL of the local file: the preview does not read the file into memory,
+  the viewer reads it from disk (encoded mode still reads every file to build its payload). The URL is revoked when the
+  entry is removed, when a chosen or dropped file replaces it in single-file mode, when the form is reset, and when the
+  element leaves the page, through `yii2FilePond.destroy()` or a PJAX update. An element moved within the page gives its
+  entries new URLs.
+- A seeded entry is shown from its `pdf` URL in `entries`. Only `http:` and `https:` URLs are loaded; any other `pdf`
+  value, such as a `data:`, `blob:` or `javascript:` URL, is ignored and the entry stays plain, as does an entry without
+  `pdf`. Serve the document with `Content-Type: application/pdf` and `Content-Disposition: inline`, from an action the
+  user is authorized to read, and allow the page to frame it (`X-Frame-Options: SAMEORIGIN` or
+  `frame-ancestors 'self'`); otherwise the browser downloads the file or shows its error page in the frame.
+- Browsers that cannot show PDF files inline, where `navigator.pdfViewerEnabled` is not `true`, such as Chrome on
+  Android or a desktop browser set to download PDF files, show the plain entry and create no URL.
+- A URL without a fragment receives PDF open parameters as its fragment: `toolbar=0` hides the viewer toolbar, and a
+  `view` parameter fits the page width. Chromium honors both; browsers that do not support a parameter ignore it. A
+  seeded URL with its own fragment, such as `#page=2`, keeps it.
+
+The preview is an `<iframe>` without `sandbox`, because Chromium refuses to run its PDF viewer in a sandboxed frame. It
+loads only the user's own file, through a `blob:` URL of type `application/pdf`, or the URL the application seeds. Under
+a Content Security Policy, allow `blob:` in `frame-src` (or in `child-src` or `default-src` when the policy has no
+`frame-src`), plus the origin of the seeded URLs, usually `'self'`. `object-src` does not apply, so `object-src 'none'`
+can stay. When the policy refuses a `blob:` frame, the browser reports the violation, the preview removes the refused
+frame, and chosen files on the page keep the plain entry from then on; seeded documents from allowed origins are still
+shown.
+
+The frame's accessible name is the `PDF preview` label of the `yii.filepond` category, and it sits in the entry, whose
+name is the file name. It is left out of the tab order: Chromium's viewer adds tab stops of its own, invisible while its
+toolbar is hidden, and with several previews on a page it moves the focus out of order. Tab therefore goes from the
+entry's remove button to the next control. The frame has the part name `entry-pdf-preview`, so
+`file-pond.filepond::part(entry-pdf-preview) { height: 60vh; }` overrides the height. While the document loads, the
+frame shows FilePond's media background (`--media-background-color`), as the image preview does; the viewer draws its
+own colors in light and dark mode.
+
 ## Seeded entries
 
 `entries` lists files shown when the widget loads, for example the stored avatar on an update form:
@@ -184,6 +241,8 @@ and the rectangle refers to the posted, transformed file.
 - `poster` is the image URL shown in the preview. A relative URL or a Yii alias is converted to an absolute URL with
   `Url::to($poster, true)` against the host root. A URL with a scheme, such as `https:` or a `data:` URI, and a
   protocol-relative URL are used as given.
+- `pdf` is the URL of a stored PDF that `pdfPreview` shows in the entry, for an entry of type `application/pdf`; see
+  [PDF preview](#pdf-preview). Relative URLs are made absolute like `poster`.
 - `value` is the string the form posts for the entry while it stays in the list, in place of a file. Without `value`,
   the entry posts nothing and does not satisfy `required`.
 
@@ -254,9 +313,9 @@ The keys and placeholders, such as `{{maxSize}}`, follow the bundled locale file
 Template strings, such as `validationInvalidEmpty`, and unit maps, such as `unitFiles` with its `1` and `else` entries,
 are replaced as a whole.
 
-The `yii.filepond` message category translates only the crop editor labels and the `EncodedFileValidator` message, not
-FilePond texts. To override FilePond texts for the whole application, set `locale` through the DI container, for example
-in the application bootstrap:
+The `yii.filepond` message category translates only the crop editor labels, the PDF preview label, and the
+`EncodedFileValidator` message, not FilePond texts. To override FilePond texts for the whole application, set `locale`
+through the DI container, for example in the application bootstrap:
 
 ```php
 use yii2\extensions\filepond\FilePond;
@@ -296,8 +355,8 @@ file-pond.filepond::part(entry) {
 }
 ```
 
-Part names include `frame-element`, `entry-list`, `entry`, `entry-info`, `entry-button`, `media-button-edit`, and
-`attribution-link`.
+Part names include `frame-element`, `entry-list`, `entry`, `entry-info`, `entry-button`, `media-button-edit`,
+`entry-pdf-preview`, and `attribution-link`.
 
 The crop dialog is outside the shadow DOM. Its colors use custom properties prefixed with `--yii2-filepond-cropper-`
 (`accent`, `background`, `border`, `canvas`, `control`, `control-active`, `foreground`, and `radius`), read Bootstrap

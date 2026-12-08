@@ -13,7 +13,11 @@ const config = {
     '/tests/browser',
     '/vendor',
   ],
-  mutate: ['src/asset/cropper/filepond-cropper.js', 'src/asset/widget/filepond-widget.js'],
+  mutate: [
+    'src/asset/cropper/filepond-cropper.js',
+    'src/asset/pdf/filepond-pdf-preview.js',
+    'src/asset/widget/filepond-widget.js',
+  ],
   testRunner: 'vitest',
   vitest: {
     configFile: 'vitest.config.mjs',

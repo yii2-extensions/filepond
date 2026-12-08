@@ -21,6 +21,11 @@
  * the `yiiActiveForm()` call Yii 2.0.55 emits for the field with AJAX validation, because Yii 22 moved that call to
  * `yiisoft/yii2-jquery`. A POST with `ajax` returns `ActiveForm::validate()`; any other POST echoes the parsed and the
  * raw body.
+ *
+ * The router also renders `/pdf` in Spanish: two widgets with `pdfPreview`, `upload-reports` (multipart, `multiple`,
+ * 240 pixels, seeded with `kept.pdf`, which the router serves as `application/pdf` from a PDF the test writes into the
+ * workspace) and `upload-contract` (encoded, single file). With `?csp=1` the page sends a Content Security Policy whose
+ * `frame-src 'self'` refuses `blob:` frames.
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -35,6 +40,8 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+// The fragment the PDF preview adds to every document URL.
+const VIEWER = '#toolbar=0&view=FitH'; // codespell:ignore fith
 const ROUTER = `<?php
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 
@@ -91,6 +98,70 @@ $createApplication = static function (string $scriptUrl): yii\\web\\Application 
         ],
     ]);
 };
+
+if ($path === '/kept.pdf') {
+    header('Content-Type: application/pdf');
+    readfile(__DIR__ . '/kept.pdf');
+
+    return true;
+}
+
+if ($path === '/pdf') {
+    $app = $createApplication('/pdf');
+    $app->language = 'es';
+
+    if (isset($_GET['csp'])) {
+        header(
+            "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            . "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; worker-src blob:; frame-src 'self'",
+        );
+    }
+
+    $view = $app->getView();
+    $kept = [
+        'name' => 'kept.pdf',
+        'size' => filesize(__DIR__ . '/kept.pdf'),
+        'type' => 'application/pdf',
+        'pdf' => '/kept.pdf',
+        'value' => 'uploads/kept.pdf',
+    ];
+
+    $view->beginPage();
+    echo '<!doctype html><html lang="es"><head><meta charset="utf-8"><title>PDF</title>';
+    echo '<link rel="icon" href="data:,">';
+    $view->head();
+    echo '</head><body>';
+    $view->beginBody();
+    echo '<form id="documents" action="/echo" method="post" enctype="multipart/form-data">';
+    echo yii2\\extensions\\filepond\\FilePond::widget(
+        [
+            'name' => 'Upload[reports]',
+            'entries' => [$kept],
+            'multiple' => true,
+            'noAttribution' => true,
+            'options' => ['id' => 'upload-reports'],
+            'pdfPreview' => true,
+            'pdfPreviewHeight' => 240,
+        ],
+    );
+    echo '<button type="reset" id="documents-reset">Reset</button></form>';
+    echo '<form id="contract" action="/echo" method="post" enctype="multipart/form-data">';
+    echo yii2\\extensions\\filepond\\FilePond::widget(
+        [
+            'name' => 'Upload[contract]',
+            'encoded' => true,
+            'noAttribution' => true,
+            'options' => ['id' => 'upload-contract'],
+            'pdfPreview' => true,
+        ],
+    );
+    echo '<button type="button" id="contract-next">Next</button></form>';
+    $view->endBody();
+    echo '</body></html>';
+    $view->endPage();
+
+    return true;
+}
 
 if ($path === '/native') {
     $app = $createApplication('/native');
@@ -280,6 +351,7 @@ async function startServer() {
 
   workspace = await mkdtemp(join(tmpdir(), 'yii2-filepond-smoke-'));
   await writeFile(join(workspace, 'router.php'), ROUTER);
+  await writeFile(join(workspace, 'kept.pdf'), createPdf('kept.pdf', 'Kept document').buffer);
   await mkdir(join(workspace, 'assets'));
   server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', ROOT, join(workspace, 'router.php')], { stdio: 'ignore' });
   baseUrl = `http://127.0.0.1:${port}`;
@@ -324,6 +396,36 @@ async function createImage(name, width, height) {
   }, [width, height]);
 
   return { name, mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') };
+}
+
+/**
+ * Builds a one-page PDF that shows `text`, with a correct cross-reference table, and returns it as a Playwright file
+ * payload.
+ */
+function createPdf(name, text) {
+  const stream = `BT /F1 24 Tf 40 100 Td (${text}) Tj ET`;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let body = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const offset = body.length;
+
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+
+    return offset;
+  });
+  const xref = body.length;
+
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  body += offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('');
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+
+  return { name, mimeType: 'application/pdf', buffer: Buffer.from(body, 'latin1') };
 }
 
 /**
@@ -566,6 +668,70 @@ async function validateActiveForm() {
   const { json, postData } = await next();
 
   return { messages: json, values: new URLSearchParams(postData).getAll('Upload[files][]') };
+}
+
+/**
+ * Opens the page that renders the PDF preview widgets, `upload-reports` (multipart, `multiple`, with the seeded
+ * `kept.pdf`) and `upload-contract` (encoded, single file), and waits until both are created.
+ */
+async function openPdfPage(query = '') {
+  await page.goto(`${baseUrl}/pdf${query}`);
+  await page.waitForFunction(
+    () => window.yii2FilePond?.get('upload-reports') !== null && window.yii2FilePond.get('upload-contract') !== null,
+  );
+  await waitForEntries('upload-reports', 1);
+}
+
+/**
+ * Returns the PDF preview frames of a widget, in list order, with their attributes and the content type of the document
+ * they show, or `null` while it is not loaded.
+ */
+async function pdfFrames(id) {
+  return page.evaluate((target) => [...document.getElementById(target).shadowRoot
+    .querySelector('file-pond-entry-list').shadowRoot.querySelectorAll('iframe')]
+    .map((frame) => ({
+      height: frame.getAttribute('height'),
+      part: frame.getAttribute('part'),
+      src: frame.getAttribute('src'),
+      tabindex: frame.getAttribute('tabindex'),
+      title: frame.getAttribute('title'),
+      type: frame.contentDocument?.contentType ?? null,
+    })), id);
+}
+
+/**
+ * Waits until the PDF preview frames of a widget show the given URLs, in any order, each with a loaded PDF document.
+ * FilePond lists a new file first.
+ */
+async function waitForPdfFrames(id, sources) {
+  await page.waitForFunction(
+    ([target, expected]) => {
+      const frames = [...document.getElementById(target).shadowRoot
+        .querySelector('file-pond-entry-list').shadowRoot.querySelectorAll('iframe')];
+
+      return frames.map((frame) => frame.getAttribute('src')).sort().join('|') === expected
+        && frames.every((frame) => frame.contentDocument?.contentType === 'application/pdf');
+    },
+    [id, [...sources].sort().join('|')],
+  );
+}
+
+/**
+ * Returns the object URL the PDF preview keeps for the entry with the given name, or `null`.
+ */
+async function pdfUrl(id, name) {
+  return page.evaluate(
+    ([target, entryName]) => document.getElementById(target).currentEntries
+      .find((entry) => entry.name === entryName)?.extensionState.PdfPreview?.src ?? null,
+    [id, name],
+  );
+}
+
+/**
+ * Returns whether an object URL still resolves, by fetching it from the page.
+ */
+async function isLive(url) {
+  return page.evaluate((target) => fetch(target).then(() => true, () => false), url);
 }
 
 async function submit(formId) {
@@ -1736,5 +1902,220 @@ describe('yii2-filepond bundle', () => {
     );
 
     assert.deepEqual(errors, []);
+  });
+
+  test('shows chosen and seeded PDFs in the browser viewer and revokes the URL of a removed entry', async () => {
+    const report = createPdf('report.pdf', 'Quarterly report');
+    const kept = `${baseUrl}/kept.pdf${VIEWER}`;
+
+    await openPdfPage();
+    await waitForPdfFrames('upload-reports', [kept]);
+
+    const [seededFrame] = await pdfFrames('upload-reports');
+
+    assert.deepEqual(seededFrame, {
+      height: '240',
+      part: 'entry-pdf-preview',
+      src: kept,
+      tabindex: '-1',
+      title: 'Vista previa del PDF',
+      type: 'application/pdf',
+    }, 'The seeded entry shows its URL with the configured height and the translated title.');
+
+    await addFiles('upload-reports', [
+      report,
+      { name: 'fake.pdf', mimeType: 'text/plain', buffer: Buffer.from('not a PDF') },
+    ]);
+    await waitForEntries('upload-reports', 3);
+
+    const url = await pdfUrl('upload-reports', 'report.pdf');
+
+    assert.match(url, /^blob:/, 'The chosen PDF is shown from an object URL.');
+    await waitForPdfFrames('upload-reports', [kept, `${url}${VIEWER}`]);
+    assert.equal(await pdfUrl('upload-reports', 'fake.pdf'), null, 'A file named .pdf of another type is not shown.');
+    assert.equal(await isLive(url), true);
+
+    await page.evaluate(() => {
+      const element = document.getElementById('upload-reports');
+
+      element.removeEntries(element.currentEntries.find((entry) => entry.name === 'report.pdf'));
+    });
+    await waitForPdfFrames('upload-reports', [kept]);
+    assert.equal(await isLive(url), false, 'Removing the entry revokes its URL.');
+
+    await waitForPostedFiles('documents', 'Upload[reports][]', 2);
+
+    const echo = await submit('documents');
+
+    assert.deepEqual(echo.post.Upload, { reports: ['uploads/kept.pdf'] });
+    assert.deepEqual(echo.files.Upload.name, { reports: ['fake.pdf'] });
+    assert.deepEqual(errors.filter((error) => !error.endsWith(url)), []);
+  });
+
+  test('keeps the PDF viewer out of the tab order, between the remove button and the next control', async () => {
+    await openPdfPage();
+    await waitForPdfFrames('upload-reports', [`${baseUrl}/kept.pdf${VIEWER}`]);
+    await addFiles('upload-contract', [createPdf('contract.pdf', 'Contract')]);
+    await waitForEntries('upload-contract', 1);
+    await waitForPdfFrames('upload-contract', [`${await pdfUrl('upload-contract', 'contract.pdf')}${VIEWER}`]);
+
+    // Chromium reports `body` as the active element of the page while the focus is inside a PDF viewer.
+    const focused = () => page.evaluate(() => {
+      const host = document.activeElement;
+      const inner = host.shadowRoot?.activeElement?.shadowRoot?.activeElement ?? host.shadowRoot?.activeElement;
+
+      return [host.id || host.localName, inner?.getAttribute('part') ?? inner?.localName ?? null].join(' ');
+    });
+    const stops = [];
+
+    await page.locator('file-pond#upload-contract [part~="entry-button"]').focus();
+
+    for (const key of ['Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab']) {
+      await page.keyboard.press(key);
+      stops.push(await focused());
+    }
+
+    assert.deepEqual(stops, [
+      'contract-next ',
+      'upload-contract entry-button',
+      'upload-contract entry-list-item file-item',
+      'upload-contract button',
+      'documents-reset ',
+      'upload-reports entry-button',
+    ], 'Both viewers are skipped in both directions.');
+
+    await page.locator('file-pond#upload-contract [part~="entry-button"]').press('Enter');
+    await waitForEntries('upload-contract', 0);
+    await waitForPdfFrames('upload-contract', []);
+
+    const [frame] = await pdfFrames('upload-reports');
+
+    assert.equal(frame.title, 'Vista previa del PDF', 'The frame keeps its accessible name.');
+    assert.deepEqual(errors, []);
+  });
+
+  test('posts an encoded PDF and replaces its preview with the file chosen next in single mode', async () => {
+    const first = createPdf('first.pdf', 'First');
+    const second = createPdf('second.pdf', 'Second version');
+
+    await openPdfPage();
+    await chooseFiles('upload-contract', [first]);
+    await waitForEntryNames('upload-contract', ['first.pdf']);
+
+    const firstUrl = await pdfUrl('upload-contract', 'first.pdf');
+
+    await waitForPdfFrames('upload-contract', [`${firstUrl}${VIEWER}`]);
+    await chooseFiles('upload-contract', [second]);
+    await waitForEntryNames('upload-contract', ['second.pdf']);
+
+    const secondUrl = await pdfUrl('upload-contract', 'second.pdf');
+
+    await waitForPdfFrames('upload-contract', [`${secondUrl}${VIEWER}`]);
+    assert.notEqual(secondUrl, firstUrl);
+    assert.equal(await isLive(firstUrl), false, 'The URL of the replaced file is revoked.');
+    assert.equal(await isLive(secondUrl), true);
+
+    await waitForValid('upload-contract');
+    await page.waitForFunction(
+      () => new FormData(document.getElementById('contract')).getAll('Upload[contract]').length === 1,
+    );
+
+    const echo = await submit('contract');
+    const payload = JSON.parse(echo.post.Upload.contract);
+
+    assert.deepEqual([payload.name, payload.type], ['second.pdf', 'application/pdf']);
+    assert.deepEqual(Buffer.from(payload.data, 'base64'), second.buffer, 'The PDF posts unchanged.');
+    assert.deepEqual(errors.filter((error) => !error.endsWith(firstUrl)), []);
+  });
+
+  test('restores the seeded preview on reset and revokes the URL of the new file', async () => {
+    const kept = `${baseUrl}/kept.pdf${VIEWER}`;
+
+    await openPdfPage();
+    await addFiles('upload-reports', [createPdf('draft.pdf', 'Draft')]);
+    await waitForEntries('upload-reports', 2);
+
+    const url = await pdfUrl('upload-reports', 'draft.pdf');
+
+    await waitForPdfFrames('upload-reports', [kept, `${url}${VIEWER}`]);
+    await page.click('#documents-reset');
+    await waitForEntryNames('upload-reports', ['kept.pdf']);
+    await waitForPdfFrames('upload-reports', [kept]);
+    assert.equal(await isLive(url), false, 'The reset revokes the URL of the new file.');
+    assert.deepEqual(errors.filter((error) => !error.endsWith(url)), []);
+  });
+
+  test('leaves no object URL behind after destroy(), create() again and a removal from the page', async () => {
+    const config = { encoded: true, noAttribution: true, pdfPreview: { height: 200, labels: { title: 'PDF' } } };
+
+    await openPdfPage();
+    await addFiles('upload-contract', [createPdf('a.pdf', 'A')]);
+    await waitForEntries('upload-contract', 1);
+
+    const first = await pdfUrl('upload-contract', 'a.pdf');
+
+    await page.evaluate(() => window.yii2FilePond.destroy('upload-contract'));
+    assert.equal(await isLive(first), false, 'destroy() revokes the URL.');
+
+    await page.evaluate((options) => window.yii2FilePond.create('upload-contract', options), config);
+    await addFiles('upload-contract', [createPdf('b.pdf', 'B')]);
+    await waitForEntries('upload-contract', 1);
+
+    const second = await pdfUrl('upload-contract', 'b.pdf');
+
+    await waitForPdfFrames('upload-contract', [`${second}${VIEWER}`]);
+
+    const moved = await page.evaluate(() => {
+      const element = document.getElementById('upload-contract');
+
+      document.body.append(element);
+
+      return element.currentEntries[0].extensionState.PdfPreview.src;
+    });
+
+    assert.notEqual(moved, second, 'A moved element gives its entry a new URL.');
+    assert.equal(await isLive(second), false, 'The URL of the disconnected element is revoked.');
+    await waitForPdfFrames('upload-contract', [`${moved}${VIEWER}`]);
+
+    await page.evaluate(() => document.getElementById('upload-contract').remove());
+    assert.equal(await isLive(moved), false, 'Removing the element from the page revokes the URL.');
+    assert.deepEqual(errors.filter((error) => ![first, second, moved].some((url) => error.endsWith(url))), []);
+  });
+
+  test('keeps the plain entry in a browser that cannot show PDF files inline', async () => {
+    await page.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'pdfViewerEnabled', { configurable: true, get: () => false });
+    });
+    await openPdfPage();
+    await addFiles('upload-reports', [createPdf('report.pdf', 'Report')]);
+    await waitForEntries('upload-reports', 2);
+    await page.waitForTimeout(300);
+
+    assert.deepEqual(await pdfFrames('upload-reports'), [], 'No frame is rendered.');
+    assert.equal(await pdfUrl('upload-reports', 'report.pdf'), null, 'No object URL is created.');
+    assert.deepEqual(await entryNames('upload-reports'), ['report.pdf', 'kept.pdf'], 'Both entries are listed.');
+    assert.deepEqual(errors, []);
+  });
+
+  test('keeps the plain entry when the Content Security Policy refuses blob: frames', async () => {
+    const kept = `${baseUrl}/kept.pdf${VIEWER}`;
+
+    await openPdfPage('?csp=1');
+    await waitForPdfFrames('upload-reports', [kept]);
+    await addFiles('upload-reports', [createPdf('report.pdf', 'Report')]);
+    await waitForEntries('upload-reports', 2);
+    await page.waitForFunction(
+      () => document.getElementById('upload-reports').currentEntries
+        .find((entry) => entry.name === 'report.pdf')?.extensionState.PdfPreview?.src === null,
+    );
+    await waitForPdfFrames('upload-reports', [kept]);
+    await addFiles('upload-contract', [createPdf('contract.pdf', 'Contract')]);
+    await waitForEntries('upload-contract', 1);
+    await page.waitForTimeout(300);
+
+    assert.deepEqual(await pdfFrames('upload-contract'), [], 'Later PDFs are not framed.');
+    assert.equal(await pdfUrl('upload-contract', 'contract.pdf'), null);
+    assert.equal(errors.length, 1, `Only the blocked frame is reported: ${errors.join(' | ')}.`);
+    assert.match(errors[0], /^Framing 'blob:.*frame-src/);
   });
 });

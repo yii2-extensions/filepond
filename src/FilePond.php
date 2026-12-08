@@ -30,8 +30,8 @@ use function str_ends_with;
 use function substr;
 
 /**
- * Renders a FilePond 5 file input with validation extensions, a localized interface, and optional Cropper.js crop
- * editing.
+ * Renders a FilePond 5 file input with validation extensions, a localized interface, optional Cropper.js crop editing,
+ * and an optional PDF preview in the browser's built-in viewer.
  *
  * The widget renders a `<file-pond>` element around a native file input, registers {@see FilePondAsset}, and creates
  * the instance with `yii2FilePond.create(id, config)` at {@see View::POS_END}. By default the form posts regular
@@ -40,14 +40,15 @@ use function substr;
  * {@see JsExpression} values for callbacks.
  *
  * The interface uses the bundled FilePond locale closest to the application language, loaded by {@see FilePondLocale},
- * with {@see $locale} overriding it per key. The crop editor labels use the `yii.filepond` message category.
+ * with {@see $locale} overriding it per key. The crop editor labels and the PDF preview title use the `yii.filepond`
+ * message category.
  *
  * @see https://filepond.com/docs/
  */
 final class FilePond extends InputWidget
 {
     /**
-     * Message category of the crop editor labels and the validator messages.
+     * Message category of the crop editor labels, the PDF preview title and the validator messages.
      */
     public const string TRANSLATION_CATEGORY = 'yii.filepond';
 
@@ -106,10 +107,12 @@ final class FilePond extends InputWidget
     /**
      * Existing files shown when the widget loads, for example on update forms.
      *
-     * Each entry is an object with `name`, `size`, `type`, an optional `poster` image URL, and an optional `value`
-     * string posted as given in place of a file so the form can keep it. Relative `poster` URLs are converted to
-     * absolute URLs; URLs with a scheme, including `data:` URIs, and protocol-relative URLs are kept as given. Without
-     * {@see $multiple}, a file the user chooses or drops replaces the seeded entry.
+     * Each entry is an object with `name`, `size`, `type`, an optional `poster` image URL, an optional `pdf` URL of the
+     * document that {@see $pdfPreview} shows for an `application/pdf` entry, and an optional `value` string posted as
+     * given in place of a file so the form can keep it. Relative `poster` and `pdf` URLs are converted to absolute
+     * URLs; URLs with a scheme, including `data:` URIs, and protocol-relative URLs are kept as given. The PDF preview
+     * loads only `http:` and `https:` URLs. Without {@see $multiple}, a file the user chooses or drops replaces the
+     * seeded entry.
      *
      * @var list<array<string, mixed>>
      */
@@ -171,6 +174,19 @@ final class FilePond extends InputWidget
      */
     public bool $noAttribution = false;
     /**
+     * Whether to show `application/pdf` entries in the browser's built-in PDF viewer, below the file name.
+     *
+     * A file the user chooses is shown from a `blob:` object URL of the local file, revoked when the entry goes away; a
+     * seeded entry is shown from its `pdf` URL in {@see $entries}. The type decides, not the file name. Browsers that
+     * cannot show PDF files inline, such as mobile browsers, keep the plain file entry. Under a Content Security
+     * Policy, allow `frame-src blob:` and the origin of the seeded `pdf` URLs.
+     */
+    public bool $pdfPreview = false;
+    /**
+     * Height of the PDF preview in CSS pixels; applies with {@see $pdfPreview}.
+     */
+    public int $pdfPreviewHeight = 320;
+    /**
      * @var array<string, mixed>|null `FileNameTransform` options, such as `sanitizeName`, or `null` to disable the
      * transform.
      */
@@ -191,10 +207,10 @@ final class FilePond extends InputWidget
     private string $inputId = '';
 
     /**
-     * Initializes the input ID and validates the crop configuration.
+     * Initializes the input ID and validates the crop and PDF preview configuration.
      *
-     * @throws InvalidConfigException if {@see $cropAspectRatio} is malformed, or {@see $cropAspectRatio} or
-     * {@see $cropper} is set without {@see $crop}.
+     * @throws InvalidConfigException if {@see $cropAspectRatio} is malformed, {@see $cropAspectRatio} or
+     * {@see $cropper} is set without {@see $crop}, or {@see $pdfPreviewHeight} is not positive.
      */
     public function init(): void
     {
@@ -217,6 +233,12 @@ final class FilePond extends InputWidget
         if ($this->cropper !== [] && $this->crop === false) {
             throw new InvalidConfigException(
                 Message::CROPPER_REQUIRES_CROP->getMessage(),
+            );
+        }
+
+        if ($this->pdfPreviewHeight < 1) {
+            throw new InvalidConfigException(
+                Message::INVALID_PDF_PREVIEW_HEIGHT->getMessage($this->pdfPreviewHeight),
             );
         }
     }
@@ -295,6 +317,7 @@ final class FilePond extends InputWidget
             'extensions' => $this->getExtensions(),
             'entries' => $this->getEntries(),
             'cropper' => $this->crop ? $this->getCropperConfig() : null,
+            'pdfPreview' => $this->pdfPreview ? $this->getPdfPreviewConfig() : null,
         ];
     }
 
@@ -359,10 +382,9 @@ final class FilePond extends InputWidget
     }
 
     /**
-     * Returns the seeded entries with relative `poster` URLs converted to absolute URLs.
+     * Returns the seeded entries with relative `poster` and `pdf` URLs converted to absolute URLs.
      *
-     * A `poster` with a URI scheme, such as `https:`, `data:` or `blob:`, and a protocol-relative URL are kept as
-     * given.
+     * A URL with a URI scheme, such as `https:`, `data:` or `blob:`, and a protocol-relative URL are kept as given.
      *
      * @return list<array<string, mixed>> Entries in their configured order.
      */
@@ -371,10 +393,12 @@ final class FilePond extends InputWidget
         $entries = [];
 
         foreach ($this->entries as $entry) {
-            $poster = $entry['poster'] ?? null;
+            foreach (['poster', 'pdf'] as $key) {
+                $url = $entry[$key] ?? null;
 
-            if (is_string($poster) && $poster !== '' && preg_match('/^[a-z][a-z\d+.-]*:/i', $poster) !== 1) {
-                $entry['poster'] = Url::to($poster, true);
+                if (is_string($url) && $url !== '' && preg_match('/^[a-z][a-z\d+.-]*:/i', $url) !== 1) {
+                    $entry[$key] = Url::to($url, true);
+                }
             }
 
             $entries[] = $entry;
@@ -442,6 +466,22 @@ final class FilePond extends InputWidget
         return [
             ...FilePondLocale::load(Yii::$app->language),
             ...$this->locale,
+        ];
+    }
+
+    /**
+     * Returns the PDF preview configuration: the height in CSS pixels and the translated accessible name of the
+     * preview frame.
+     *
+     * @return array<string, mixed> PDF preview configuration.
+     */
+    private function getPdfPreviewConfig(): array
+    {
+        return [
+            'height' => $this->pdfPreviewHeight,
+            'labels' => [
+                'title' => Yii::t(self::TRANSLATION_CATEGORY, 'PDF preview'),
+            ],
         ];
     }
 

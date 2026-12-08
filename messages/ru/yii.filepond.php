@@ -24,6 +24,7 @@ return [
     'Cancel' => 'Отмена',
     'Edit image' => 'Редактировать изображение',
     'Free' => 'Свободно',
+    'PDF preview' => 'Предварительный просмотр PDF',
     'Reset' => 'Сбросить',
     'The uploaded file is not a valid FilePond payload.' => 'Загруженный файл не является допустимыми данными FilePond.',
     'Zoom in' => 'Увеличить',

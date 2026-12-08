@@ -77,6 +77,15 @@ final class FilePondProvider
     }
 
     /**
+     * @return iterable<string, array{int}>
+     */
+    public static function invalidPdfPreviewHeights(): iterable
+    {
+        yield 'zero' => [0];
+        yield 'negative' => [-320];
+    }
+
+    /**
      * @return iterable<string, array{string, string}>
      */
     public static function localeLanguages(): iterable
@@ -146,6 +155,57 @@ final class FilePondProvider
             ['form' => 'upload-form', 'disabled' => true],
             "<file-pond class=\"filepond\" form=\"upload-form\" disabled>\n"
             . "<input id=\"w0\" name=\"avatar\" type=\"file\" form=\"upload-form\" disabled>\n</file-pond>",
+        ];
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, array<string, mixed>}>
+     */
+    public static function pdfUrls(): iterable
+    {
+        yield 'relative' => [
+            [
+                'name' => 'report.pdf',
+                'type' => 'application/pdf',
+                'pdf' => '/documents/report.pdf',
+            ],
+            [
+                'name' => 'report.pdf',
+                'type' => 'application/pdf',
+                'pdf' => 'https://example.com/documents/report.pdf',
+            ],
+        ];
+        yield 'absolute' => [
+            [
+                'name' => 'report.pdf',
+                'pdf' => 'https://files.example.org/report.pdf',
+            ],
+            [
+                'name' => 'report.pdf',
+                'pdf' => 'https://files.example.org/report.pdf',
+            ],
+        ];
+        yield 'relative poster and PDF' => [
+            [
+                'name' => 'report.pdf',
+                'poster' => 'thumbnails/report.png',
+                'pdf' => 'documents/report.pdf',
+            ],
+            [
+                'name' => 'report.pdf',
+                'poster' => 'https://example.com/thumbnails/report.png',
+                'pdf' => 'https://example.com/documents/report.pdf',
+            ],
+        ];
+        yield 'other scheme kept as given' => [
+            [
+                'name' => 'report.pdf',
+                'pdf' => 'javascript:alert(1)',
+            ],
+            [
+                'name' => 'report.pdf',
+                'pdf' => 'javascript:alert(1)',
+            ],
         ];
     }
 

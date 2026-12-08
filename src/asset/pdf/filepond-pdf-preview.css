@@ -1,0 +1,15 @@
+/* Native PDF preview of yii2-extensions/filepond, inside the shadow DOM of `<file-pond>`. */
+
+/*
+ * The preview frame spans the entry below its name, size and status, edge to edge like the image preview, on the media
+ * background FilePond gives the image preview. Its height comes from `pdfPreviewHeight`; a rule on the part overrides
+ * it.
+ */
+file-pond.filepond::part(entry-pdf-preview) {
+  background-color: var(--media-background-color, #000000);
+  border: 0;
+  display: block;
+  grid-column: 1 / 4;
+  grid-row: 3;
+  width: 100%;
+}

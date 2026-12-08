@@ -319,9 +319,10 @@ entry stays in the list:
 ],
 ```
 
-Here `/avatars/user-42` stands for an authorized application action that serves the stored image. In single-file mode a
-file the user chooses or drops replaces the kept entry, whose value is then no longer posted; resetting the form lists
-it again.
+Here `/avatars/user-42` stands for an authorized application action that serves the stored image. A stored PDF takes a
+`pdf` URL instead, which `pdfPreview` shows in the browser's PDF viewer; serve it inline from an authorized action, see
+[PDF preview](configuration.md#pdf-preview). In single-file mode a file the user chooses or drops replaces the kept
+entry, whose value is then no longer posted; resetting the form lists it again.
 
 The kept value arrives as a plain string. In multipart mode it is the posted value of the attribute, read before
 `UploadedFile::getInstance()` replaces it. Make the upload optional by removing `skipOnEmpty: false` from the rule.
