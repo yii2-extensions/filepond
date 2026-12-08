@@ -956,6 +956,8 @@ final class ImageCropperTest extends TestCase
 
     public function testThrowRuntimeExceptionWhenRotationFails(): void
     {
+        // The `exif` extension is optional, so its existence check is forced for platforms that do not load it.
+        MockerFunctions::override('function_exists:exif_read_data', true);
         MockerFunctions::override('exif_read_data', ['Orientation' => 6]);
         MockerFunctions::override('imagerotate', false);
 

@@ -280,8 +280,8 @@ if ($model->validate()) {
 ```
 
 `EncodedFile::fromUploadedFiles()` reads each upload and attaches the crop listed at the same position in the crop
-input, so the saved `photo.png` is 300x300 pixels. Uploads whose crop is `null` are saved unchanged. Configure the
-three positive `ImageCropper` limits from the application's measured processing budget; see
+input, so the saved `photo.png` is 300x300 pixels. Uploads whose crop is `null` are saved unchanged. Configure the three
+positive `ImageCropper` limits from the application's measured processing budget; see
 [image processing limits](uploads.md#image-processing-limits).
 
 ## Encoded uploads with kept files
