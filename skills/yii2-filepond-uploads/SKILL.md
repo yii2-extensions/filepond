@@ -65,7 +65,8 @@ and `img-src blob:` for previews and the crop editor. Keep npm only for FilePond
 - `crop` enables the Cropper.js editor, opened from the edit button of an image preview; `cropAspectRatio` sets the
   initial preset and `cropper` the presets, labels, and Cropper.js options. Both require `crop`. The editor only records
   a rectangle; the server crops with `file\ImageCropper`. `imageTransform` re-encodes every image in the browser, so the
-  server then receives the transformed file without its original EXIF data.
+  server then receives the transformed file without its original EXIF data; a changed format also changes the extension
+  of the posted name (`photo.png` to `photo.webp`), so list the output format in the server rule.
 - `locale` overrides FilePond 5 locale keys, for example `descriptionBrowseDrop`, over the bundled locale that follows
   `Yii::$app->language` (25 upstream locales plus `ru-ru` and `hy-am`, `en-gb` otherwise). The `yii.filepond` category
   does not translate FilePond texts; set app-wide overrides with
@@ -73,7 +74,7 @@ and `img-src blob:` for previews and the crop editor. Keep npm only for FilePond
   `<file-pond>`, not FilePond 4 `.filepond--*` classes.
 - `entries` seeds stored files as `{name, size, type, poster, value}`. A relative `poster` URL is made absolute; a URL
   with a scheme, including a `data:` URI, is used as given. `value` is posted as a plain string while the entry stays in
-  the list. In single-file mode the user removes the kept file before choosing a new one.
+  the list. In single-file mode a file the user chooses or drops replaces the kept entry; a form reset restores it.
 
 ## Receive, validate, and save
 
@@ -81,10 +82,11 @@ Multipart is the default: the form needs `enctype="multipart/form-data"`, the fi
 crop rectangle arrives as JSON in a hidden input named `<name>_crop` (for example `Model[avatar_crop]`) or
 `cropInputName`. Validate the uploads with Yii's `file` or `image` validator; its client-side check works on the widget
 but counts only new files, so a rule for a field with a kept entry must allow empty input (no `skipOnEmpty: false`). The
-crop JSON lists every new file in upload order as `{name, size, crop}`, with `crop` `null` when uncropped, and is empty
-when nothing is cropped. Then build `file\EncodedFile` objects with
-`EncodedFile::fromUploadedFiles($uploads, $cropJson)`, which gives each upload the next unused item with the same client
-name and size, and pass them to `ImageCropper` and `file\FileSaver`.
+crop JSON lists every posted file in upload order as `{name, size, crop}`, with `crop` `null` when uncropped, and is
+empty when nothing is cropped. Then build `file\EncodedFile` objects with
+`EncodedFile::fromUploadedFiles($uploads, $cropJson)`, passing every upload of the field in the order received, because
+it pairs the items with the uploads by position (PHP may change client names), and pass the objects to `ImageCropper`
+and `file\FileSaver`.
 
 With `encoded`, each new file is posted as a JSON string `{name, type, data, metadata}` in the model attribute, with the
 crop in `metadata.crop`. Use `Model::load()`, `validator\EncodedFileValidator`, then `EncodedFile::fromInput()`. These
@@ -116,16 +118,18 @@ These look like bugs and are package contracts; do not "fix" them in package or 
 - `extensions` is checked against the client file name and `mimeTypes` against the decoded bytes, so PNG bytes named
   `a.jpg` fail an `extensions => ['png']` rule. Without `allowValues`, a value that is not an encoded JSON payload, such
   as a kept entry's stored identifier, fails with the payload message.
-- `EncodedFile::fromUploadedFiles()` ignores crop entries without a matching upload, such as those of kept files, and
-  throws `InvalidArgumentException` for an upload with a PHP upload error.
+- `EncodedFile::fromUploadedFiles()` pairs crop items with uploads by position, not by name, and throws
+  `InvalidArgumentException` when the crop JSON lists another number of files than the uploads, when the size at a
+  position differs, or for an upload with a PHP upload error. Kept files are not listed in the crop JSON.
 - `encoded` defaults to `false`: without `multipart/form-data` on the form, a multipart widget posts no file.
 - `EncodedFile::fromInput()` returns no files for `null`, `''` or `[]`, and skips empty entries in a list.
 - `FileSaver::save()` replaces an existing file at the same path. The base name keeps only `[A-Za-z0-9_-]`
   (`my file.tar.png` becomes `my-file-tar.png`) and the extension follows the detected content. `saveAll()` adds `-1`,
   `-2`, ... only to collisions within one batch.
 - `ImageCropper` has no default limits: pass positive `maxPixels`, `maxDimension` and `maxInputBytes`. A rectangle
-  outside the image is clamped to at least one edge pixel. Formats other than GIF, JPEG, PNG and WebP are re-encoded as
-  PNG with a `.png` name.
+  outside the image is clamped to at least one edge pixel; a clamped rectangle whose crop carries an `aspectRatio` is
+  reduced to the largest centered rectangle with that ratio, while a rectangle inside the image is used as posted.
+  Formats other than GIF, JPEG, PNG and WebP are re-encoded as PNG with a `.png` name.
 - Crop editor labels and the `EncodedFileValidator` message use the `yii.filepond` category. The package `Bootstrap`
   registers it through Composer `extra.bootstrap` unless the application already configures it; an application that does
   not load `@vendor/yiisoft/extensions.php` must register the category, or the widget and `EncodedFileValidator` throw.

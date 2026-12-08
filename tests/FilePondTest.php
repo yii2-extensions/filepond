@@ -500,6 +500,29 @@ final class FilePondTest extends TestCase
         );
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
+    #[DataProviderExternal(FilePondProvider::class, 'nativeInputFormOptions')]
+    public function testNativeInputFollowsDisabledAndFormOptions(array $options, string $expected): void
+    {
+        $this->mockWebApplication();
+
+        $html = FilePond::widget(
+            [
+                'name' => 'avatar',
+                'options' => $options,
+                'view' => $this->view(),
+            ],
+        );
+
+        self::assertSame(
+            $expected,
+            $html,
+            'Native input must carry the disabled state and the form of the host.',
+        );
+    }
+
     public function testNonStringOptionIdFallsBackToWidgetId(): void
     {
         $this->mockWebApplication();

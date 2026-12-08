@@ -158,7 +158,7 @@ if ($model->load(Yii::$app->request->post())) {
     $model->avatar = UploadedFile::getInstance($model, 'avatar');
 
     if ($model->validate() && $model->avatar instanceof UploadedFile) {
-        // Attaches the crop rectangle whose file name and size match the upload.
+        // Attaches the crop rectangle the crop field lists for the upload, paired by position.
         $file = EncodedFile::fromUploadedFiles([$model->avatar], $model->avatarCrop)[0];
 
         // Returns the file unchanged when the user did not crop it; the limits reject oversized sources.

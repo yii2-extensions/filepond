@@ -22,12 +22,15 @@ use function imagesy;
 use function in_array;
 use function intdiv;
 use function is_array;
+use function is_float;
+use function is_infinite;
 use function is_int;
 use function max;
 use function min;
 use function ob_get_clean;
 use function ob_start;
 use function pathinfo;
+use function round;
 
 /**
  * Applies the crop rectangle stored by the Cropper.js editor to an image on the server with GD.
@@ -100,8 +103,11 @@ final readonly class ImageCropper
      * Returns a copy of the file cropped to its {@see EncodedFile::getCropRectangle()} rectangle.
      *
      * The rectangle is intersected with the image bounds, keeping at least the nearest edge pixel when they do not
-     * overlap. GIF, JPEG, PNG, and WebP keep their format; other formats, such as BMP, are encoded as PNG and the copy
-     * receives the `image/png` type and a `.png` extension. Files without a rectangle are returned unchanged.
+     * overlap. When that changes the rectangle and the crop state carries a positive `aspectRatio`, the fixed preset of
+     * the editor as width divided by height, the intersection is reduced to the largest rectangle with that ratio, to
+     * the nearest pixel, centered on it, so the crop keeps the ratio; a rectangle inside the image is used as posted.
+     * GIF, JPEG, PNG, and WebP keep their format; other formats, such as BMP, are encoded as PNG and the copy receives
+     * the `image/png` type and a `.png` extension. Files without a rectangle are returned unchanged.
      *
      * @param EncodedFile $file Image file carrying crop metadata.
      *
@@ -144,6 +150,12 @@ final readonly class ImageCropper
             'width' => max(1, min($rect['x'] + $rect['width'], $width) - $x),
             'height' => max(1, min($rect['y'] + $rect['height'], $height) - $y),
         ];
+
+        $aspectRatio = self::aspectRatio($file);
+
+        if ($aspectRatio !== null && $bounds !== $rect) {
+            $bounds = self::fitAspectRatio($bounds, $aspectRatio);
+        }
 
         $cropped = imagecrop($image, $bounds);
 
@@ -204,6 +216,27 @@ final readonly class ImageCropper
         $rotated = imagerotate($image, $angle, 0);
 
         return $rotated === false ? $image : $rotated;
+    }
+
+    /**
+     * Returns the fixed aspect ratio of the crop state.
+     *
+     * @param EncodedFile $file Image file carrying crop metadata.
+     *
+     * @return float|null Width divided by height, or `null` for a free selection or a value that is not a positive
+     * finite number.
+     */
+    private static function aspectRatio(EncodedFile $file): float|null
+    {
+        $crop = $file->metadata['crop'] ?? null;
+
+        $ratio = is_array($crop) ? ($crop['aspectRatio'] ?? null) : null;
+
+        if ((!is_int($ratio) && !is_float($ratio)) || $ratio <= 0 || is_infinite($ratio)) {
+            return null;
+        }
+
+        return $ratio;
     }
 
     /**
@@ -309,6 +342,27 @@ final readonly class ImageCropper
         imagesavealpha($image, true);
 
         return imagepng($image);
+    }
+
+    /**
+     * Reduces a rectangle to the largest rectangle with the aspect ratio, to the nearest pixel, centered on it.
+     *
+     * @param array{x: int, y: int, width: int, height: int} $bounds Rectangle inside the image.
+     * @param float $aspectRatio Width divided by height.
+     *
+     * @return array{x: int, y: int, width: int, height: int} Rectangle of at least one pixel.
+     */
+    private static function fitAspectRatio(array $bounds, float $aspectRatio): array
+    {
+        $width = max(1, min($bounds['width'], (int) round($bounds['height'] * $aspectRatio)));
+        $height = max(1, min($bounds['height'], (int) round($bounds['width'] / $aspectRatio)));
+
+        return [
+            'x' => $bounds['x'] + intdiv($bounds['width'] - $width, 2),
+            'y' => $bounds['y'] + intdiv($bounds['height'] - $height, 2),
+            'width' => $width,
+            'height' => $height,
+        ];
     }
 
     /**

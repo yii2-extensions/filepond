@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace yii2\extensions\filepond\tests\file;
 
 use GdImage;
-use PHPUnit\Framework\Attributes\{Group, RequiresOperatingSystem, TestWith};
+use PHPUnit\Framework\Attributes\{DataProviderExternal, Group, RequiresOperatingSystem, TestWith};
 use RuntimeException;
 use yii2\extensions\filepond\exception\Message;
 use yii2\extensions\filepond\file\{EncodedFile, ImageCropper};
+use yii2\extensions\filepond\tests\provider\ImageCropperProvider;
 use yii2\extensions\filepond\tests\support\stub\MockerFunctions;
 use yii2\extensions\filepond\tests\support\TestCase;
 
@@ -37,6 +38,8 @@ use function substr;
 
 /**
  * Unit tests for {@see ImageCropper} server-side cropping, EXIF orientation handling, and encoding with GD.
+ *
+ * {@see ImageCropperProvider} for test case data providers.
  */
 #[Group('file')]
 final class ImageCropperTest extends TestCase
@@ -243,6 +246,20 @@ final class ImageCropperTest extends TestCase
         );
     }
 
+    #[DataProviderExternal(ImageCropperProvider::class, 'ignoredAspectRatios')]
+    public function testCropIgnoresAspectRatioThatIsNotPositiveFiniteNumber(mixed $aspectRatio): void
+    {
+        $image = self::decode(
+            self::cropper()->crop(self::withAspectRatio(['x' => 0, 'y' => 0, 'width' => 100, 'height' => 100], $aspectRatio)),
+        );
+
+        self::assertSame(
+            [self::WIDTH, self::HEIGHT],
+            [imagesx($image), imagesy($image)],
+            'Output must keep the clamped rectangle.',
+        );
+    }
+
     public function testCropIgnoresJpegWithoutExif(): void
     {
         $image = self::decode(self::cropper()->crop(self::image('jpeg', self::fullRect())));
@@ -328,6 +345,45 @@ final class ImageCropperTest extends TestCase
             imagesx($image),
             'Orientation must be skipped without a stream.',
         );
+    }
+
+    /**
+     * @param array{x: int, y: int, width: int, height: int} $rect
+     * @param list<array{int, int}> $opaque
+     * @param list<array{int, int}> $transparent
+     */
+    #[DataProviderExternal(ImageCropperProvider::class, 'aspectRatios')]
+    public function testCropKeepsAspectRatio(
+        array $rect,
+        float|int $aspectRatio,
+        int $width,
+        int $height,
+        array $opaque,
+        array $transparent,
+    ): void {
+        $image = self::decode(self::cropper()->crop(self::withAspectRatio($rect, $aspectRatio)));
+
+        self::assertSame(
+            [$width, $height],
+            [imagesx($image), imagesy($image)],
+            'Output size must follow the aspect ratio.',
+        );
+
+        foreach ($opaque as [$x, $y]) {
+            self::assertSame(
+                0,
+                (imagecolorat($image, $x, $y) >> 24) & 0x7F,
+                "Pixel {$x},{$y} must come from the red quadrant.",
+            );
+        }
+
+        foreach ($transparent as [$x, $y]) {
+            self::assertSame(
+                127,
+                (imagecolorat($image, $x, $y) >> 24) & 0x7F,
+                "Pixel {$x},{$y} must come from the transparent background.",
+            );
+        }
     }
 
     public function testCropKeepsImageWhenRotationFails(): void
@@ -746,6 +802,22 @@ final class ImageCropperTest extends TestCase
         imagejpeg($cropped, null, $quality);
 
         return (string) ob_get_clean();
+    }
+
+    /**
+     * Creates the PNG fixture with a crop state that carries the given aspect ratio.
+     *
+     * @param array{x: int, y: int, width: int, height: int} $rect
+     */
+    private static function withAspectRatio(array $rect, mixed $aspectRatio): EncodedFile
+    {
+        return EncodedFile::fromArray(
+            [
+                'name' => 'image.png',
+                'data' => base64_encode(self::encode('png')),
+                'metadata' => ['crop' => ['rect' => $rect, 'aspectRatio' => $aspectRatio]],
+            ],
+        );
     }
 
     /**

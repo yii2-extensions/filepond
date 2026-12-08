@@ -71,8 +71,8 @@ function expectedTemplate(aspectRatio) {
 }
 
 class FakeCropperImage {
-  constructor(transform = TRANSFORM) {
-    this.$image = { naturalWidth: 1200, naturalHeight: 800 };
+  constructor(transform = TRANSFORM, naturalWidth = 1200, naturalHeight = 800) {
+    this.$image = { naturalWidth, naturalHeight };
     this.transform = transform;
     this.readyCallbacks = [];
     this.$zoom = vi.fn();
@@ -336,6 +336,39 @@ describe('filepond-cropper', () => {
         y: 800,
         width: 0,
         height: 0,
+      });
+    });
+
+    test.each([
+      ['a free selection keeps the overlap', null, 1200, 200, { x: 429, y: -71.5 }, { x: 429, y: 0, width: 343, height: 200 }],
+      ['a square preset narrows a wide overlap', 1, 1200, 200, { x: 429, y: -71.5 }, { x: 501, y: 0, width: 200, height: 200 }],
+      ['a square preset shortens a tall overlap', 1, 200, 1200, { x: -71.5, y: 429 }, { x: 0, y: 501, width: 200, height: 200 }],
+    ])('clips a selection past the image: %s', async (_label, ratio, width, height, origin, expected) => {
+      const { toSourceRectangle } = await load();
+      const image = new FakeCropperImage([1, 0, 0, 1, 0, 0], width, height);
+
+      expect(toSourceRectangle({ ...origin, width: 343, height: 343 }, image, ratio)).toEqual(expected);
+    });
+
+    test.each([
+      ['wide', { x: 100, y: -40, width: 320, height: 180 }, { x: 136, y: 0, width: 249, height: 140 }],
+      ['tall', { x: 1040, y: -20, width: 320, height: 180 }, { x: 1040, y: 25, width: 160, height: 90 }],
+    ])('keeps a 16:9 preset for a %s overlap', async (_label, selection, expected) => {
+      const { toSourceRectangle } = await load();
+      const image = new FakeCropperImage([1, 0, 0, 1, 0, 0], 1200, 140);
+
+      expect(toSourceRectangle(selection, image, 16 / 9)).toEqual(expected);
+    });
+
+    test('keeps a selection inside the image that has the preset ratio', async () => {
+      const { toSourceRectangle } = await load();
+      const image = new FakeCropperImage([1, 0, 0, 1, 0, 0]);
+
+      expect(toSourceRectangle({ x: 100, y: 100, width: 320, height: 180 }, image, 16 / 9)).toEqual({
+        x: 100,
+        y: 100,
+        width: 320,
+        height: 180,
       });
     });
 
@@ -723,6 +756,18 @@ describe('filepond-cropper', () => {
       expect(URL.revokeObjectURL, 'Object URL must be released.').toHaveBeenCalledExactlyOnceWith('blob:filepond');
       expect(dialog.close, 'Dialog must be closed.').toHaveBeenCalledOnce();
       expect(dialog.isConnected, 'Dialog must be removed.').toBe(false);
+    });
+
+    test('keeps the ratio of a fixed preset for a selection past the image', async () => {
+      cropper.selection = new FakeSelection({ y: -100 });
+
+      const { apply, image, outcome } = await openEditor({ aspectRatio: '1:1', aspectRatios: ['1:1'] });
+
+      loadImage(image);
+      apply.click();
+      await flush();
+
+      expect(outcome.value).toEqual({ rect: { x: 400, y: 0, width: 400, height: 400 }, aspectRatio: 1 });
     });
 
     test('applies a free crop', async () => {

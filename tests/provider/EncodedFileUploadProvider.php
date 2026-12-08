@@ -13,6 +13,25 @@ use yii2\extensions\filepond\tests\file\EncodedFileUploadTest;
 final class EncodedFileUploadProvider
 {
     /**
+     * @return iterable<string, array{int, int}>
+     */
+    public static function countMismatches(): iterable
+    {
+        yield 'more entries than uploads' => [
+            2,
+            1,
+        ];
+        yield 'fewer entries than uploads' => [
+            1,
+            2,
+        ];
+        yield 'entries without uploads' => [
+            1,
+            0,
+        ];
+    }
+
+    /**
      * @return iterable<string, array{string|null}>
      */
     public static function emptyCropInputs(): iterable
@@ -75,6 +94,25 @@ final class EncodedFileUploadProvider
         yield 'second entry' => [
             '[{"name":"a.png","size":3,"crop":null},{"name":"b.png","size":false}]',
             Message::CROP_INPUT_INVALID_KEY->getMessage(1, 'size', 'int'),
+        ];
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function normalizedNames(): iterable
+    {
+        yield 'unchanged name' => [
+            'avatar.png',
+            'avatar.png',
+        ];
+        yield 'quote encoded by the browser' => [
+            'portrait"2026.png',
+            'portrait%222026.png',
+        ];
+        yield 'backslash treated as a path by PHP' => [
+            'summer\\2026.png',
+            '2026.png',
         ];
     }
 }

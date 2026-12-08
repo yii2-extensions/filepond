@@ -8,7 +8,8 @@
   `ImageCropper` also honors the orientation of JPEG images.
 - A browser that runs FilePond 5: about Chrome 110, Firefox 115, Safari 16.4, or later. The bundle relies on custom
   elements, form-associated elements, constructable stylesheets, `structuredClone()`, and `OffscreenCanvas`. Until the
-  bundle upgrades the element, or without JavaScript, the rendered file input still posts a regular upload.
+  bundle upgrades the element, or without JavaScript, the rendered file input still posts a regular upload, with the
+  `disabled` state and the `form` association set in the widget `options`.
 
 Yii2 `2.0.x` also needs its Bower asset packages. If the application's root `composer.json` does not already configure
 an asset repository, add Asset Packagist:
@@ -21,6 +22,20 @@ an asset repository, add Asset Packagist:
 
 This setting belongs to the application root; Composer does not load repository settings from dependencies.
 
+Asset Packagist installs Bower packages, such as the `bower-asset/jquery` that Yii2 `2.0.x` requires, under
+`vendor/bower-asset`, while Yii2 `2.0.x` resolves `@bower` to `vendor/bower`. Point the alias at the Asset Packagist
+directory; otherwise Yii's jQuery-based bundles, such as `JqueryAsset` and the `ActiveForm` client script that depends
+on it, fail to publish:
+
+```php
+// config/web.php
+return [
+    'aliases' => [
+        '@bower' => '@vendor/bower-asset',
+    ],
+];
+```
+
 ## Install the extension
 
 ```bash
@@ -30,7 +45,8 @@ composer require yii2-extensions/filepond:^0.3
 The package ships a prebuilt bundle in `src/asset/dist`: FilePond 5, the extensions the widget uses, Cropper.js, and the
 widget runtime as one script and one stylesheet, plus the FilePond worker scripts. `FilePondAsset` publishes that
 directory through the application's asset manager. The application needs no Node.js, npm, Foxy, or `@npm` alias for this
-package, and no FilePond packages in its own `package.json`.
+package, and no FilePond packages in its own `package.json`. FilePond and Cropper.js are MIT licensed; their license
+texts ship in `src/asset/dist/THIRD-PARTY-NOTICES.txt`, which the asset manager publishes with the bundle.
 
 `FilePondAsset` serves the minified files outside debug mode (`YII_DEBUG` is `false`) and the readable files otherwise.
 Force either variant for the whole application through the asset manager:

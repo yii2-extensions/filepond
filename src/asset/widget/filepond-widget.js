@@ -5,12 +5,14 @@
  * adds only `window.yii2FilePond`. The server renders `<file-pond><input type="file" id="..."></file-pond>` and calls
  * `yii2FilePond.create(id, config)`. The runtime defines the `<file-pond>` element once and configures each element on
  * its own: extensions from an explicit registry, the entry template, the locale, seeded entries and their restoration on
- * form reset, encoded submission through hidden inputs, the crop companion field and the `files` list read by Yii's
- * client-side file validation.
+ * form reset, the replacement of the entry of a single-file element, encoded submission through hidden inputs, the crop
+ * companion field and the `files` list read by Yii's client-side file validation.
  */
 import { createExtension, defineFilePond } from 'filepond';
 import { DataURLStore } from 'filepond/extensions/data-url-store.js';
+import { EntryListView } from 'filepond/extensions/entry-list-view.js';
 import { FileExtensionValidator } from 'filepond/extensions/file-extension-validator.js';
+import { FileInputSource } from 'filepond/extensions/file-input-source.js';
 import { FileMimeTypeValidator } from 'filepond/extensions/file-mime-type-validator.js';
 import { FileNameTransform } from 'filepond/extensions/file-name-transform.js';
 import { FileSizeValidator } from 'filepond/extensions/file-size-validator.js';
@@ -18,9 +20,70 @@ import { ImageBitmapTransform } from 'filepond/extensions/image-bitmap-transform
 import { ListCountValidator } from 'filepond/extensions/list-count-validator.js';
 import { ListSizeValidator } from 'filepond/extensions/list-size-validator.js';
 import { MediaResolutionValidator } from 'filepond/extensions/media-resolution-validator.js';
+import { SourceDescriptionView } from 'filepond/extensions/source-description-view.js';
+import { SourceListView } from 'filepond/extensions/source-list-view.js';
 import { locale as defaultLocale } from 'filepond/locales/en-gb.js';
 import { appendEntryImageView, createFilePondEntryList, withNodeTree } from 'filepond/templates';
+import { getExtensionFromMimeType, getFilenameWithoutExtension, updateFilename } from 'filepond/utils';
 import { CropperTransform } from '../cropper/filepond-cropper.js';
+
+/**
+ * Returns a copy of a FilePond extension whose instances receive an adapted extension context and adapted props. The
+ * copy keeps the name and the type of the extension, so it takes the place of the original in FilePond's default
+ * extension set and receives the props FilePond addresses to that name.
+ *
+ * @param {Function} extension FilePond extension.
+ * @param {{context: Function, props: Function}} adapters `context` maps the context FilePond passes to a new instance,
+ * `props` maps each props update of the instance.
+ * @returns {Function} Adapted extension.
+ */
+export function adaptExtension(extension, { context, props }) {
+  return Object.defineProperties(
+    (manager) => {
+      const instance = extension(context(manager));
+      const { setProps } = instance;
+
+      instance.setProps = (values) => setProps(props(values));
+
+      return instance;
+    },
+    { name: { value: extension.name }, type: { value: extension.type } },
+  );
+}
+
+/**
+ * Returns a file whose name ends with the extension of its type, when the type differs from the type of the file it
+ * was made from: `photo.png` re-encoded as WebP becomes `photo.webp`, and JPEG output takes `.jpg`. A file of the same
+ * type, or of a type without a known extension, is returned unchanged.
+ *
+ * @param {File} file File produced by a transform.
+ * @param {Blob} source File the transform read.
+ * @returns {File} File to store in the entry.
+ */
+export function matchExtensionToType(file, source) {
+  const extension = file.type === source.type ? undefined : getExtensionFromMimeType(file.type, { jpeg: 'jpg' });
+
+  return extension === undefined ? file : updateFilename(file, `${getFilenameWithoutExtension(file.name)}${extension}`);
+}
+
+/**
+ * `ImageBitmapTransform` whose output file takes the extension of its type. FilePond 5.0.6 keeps the source name when
+ * the `type` option, or a browser without an encoder for the source type, changes the format, so a PNG re-encoded as
+ * WebP was posted as `photo.png` and failed Yii's extension-by-MIME check. Both submission modes post the new name,
+ * because FilePond copies the name of the file to the entry.
+ */
+const RenamingImageBitmapTransform = adaptExtension(ImageBitmapTransform, {
+  context: (manager) => ({
+    ...manager,
+    updateEntry: (entry, ...updates) => manager.updateEntry(
+      entry,
+      ...updates.map((update) => (update.file instanceof File
+        ? { ...update, file: matchExtensionToType(update.file, entry.file) }
+        : update)),
+    ),
+  }),
+  props: (values) => values,
+});
 
 /**
  * Extensions that `config.extensions` may name, keyed by FilePond extension name.
@@ -30,50 +93,134 @@ export const EXTENSIONS = Object.freeze({
   FileMimeTypeValidator,
   FileNameTransform,
   FileSizeValidator,
-  ImageBitmapTransform,
+  ImageBitmapTransform: RenamingImageBitmapTransform,
   ListCountValidator,
   ListSizeValidator,
   MediaResolutionValidator,
 });
 
 /**
- * Whether an entry holds a `File`, which a multipart submission posts; seeded entries hold none.
+ * Whether an entry holds a `File`; seeded entries hold none.
  */
 function holdsFile(entry) {
   return entry.file instanceof File;
 }
 
 /**
- * View extension that mirrors the crops into a companion field as JSON `[{ name, size, crop }]`, with one item per
- * entry that holds a `File`, in list order, which is the order of the files in the multipart submission; `crop` is
- * `null` for an uncropped file. Seeded entries, which post a stored value instead of a file, are left out. Listing
- * every file lets the server match crops to uploads in order even when two uploads share a name and size. The field
- * is empty when nothing is cropped. Prop: `element`, the companion field.
+ * Whether a multipart submission posts the `File` of an entry. FilePond 5.0.6 posts the `value` state of an entry that
+ * has one, such as a seeded entry, and the `File` of the entry otherwise.
  */
-export const CropFieldSync = createExtension({
-  name: 'CropFieldSync',
-  type: 'view',
-  props: {},
-  factory: ({ props }, { on }) => ({
-    destroy: on('updateEntries', (entries) => {
-      const files = entries.filter(holdsFile);
+function postsFile(entry) {
+  return !Object.hasOwn(entry.state, 'value') && holdsFile(entry);
+}
 
-      props.element.value = files.some((entry) => entry.state.crop)
-        ? JSON.stringify(files.map(({ name, size, state }) => ({ name, size, crop: state.crop ?? null })))
-        : '';
-    }),
-  }),
+/**
+ * FilePond's own multipart `ValueCallbackStore.onChange` handlers, keyed by the handler that decorates them, so a
+ * decorated handler is never decorated again.
+ */
+const decoratedHandlers = new WeakMap();
+
+/**
+ * Writes the crop companion field of a multipart element from the files the element posts.
+ *
+ * FilePond 5.0.6 sets the form value of the element in `ValueCallbackStore.onChange`, which its `updateEntries` handler
+ * calls through a debounce: a change within 16 ms of the previous call, such as the second of two reorders in one task,
+ * runs in a later task, and until then the element still posts the previous list. Writing the field from the entries
+ * would pair a submission in that window with crops of another order. The field is therefore written from the list
+ * FilePond posts, recorded by decorating FilePond's own handler, which still receives the unchanged list, sets the form
+ * value and returns or throws as before.
+ *
+ * The value is JSON `[{ name, size, crop }]`: one item per posted `File`, in posted order, which is the order of the
+ * uploads, with the name and size of the file and the last crop of the entry holding it, also when that entry was
+ * removed while the file is still posted, or `null`. It is empty when no posted file is cropped. A crop change rewrites
+ * the field at once, because FilePond calls no handler while the posted list is unchanged. FilePond sets its own handler
+ * again on every connection, so the decoration follows each `connected` event and, like the first one, starts from the
+ * files of the current entries, which FilePond has just posted.
+ *
+ * @param {HTMLElement} element FilePond element in multipart mode.
+ * @param {HTMLInputElement} field Crop companion field.
+ * @returns {AbortController} Controller that stops writing the field.
+ * @throws {Error} When the element exposes no `ValueCallbackStore.onChange` handler to decorate.
+ */
+export function syncCropField(element, field) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const crops = new WeakMap();
+  let posted;
+
+  function remember(entries) {
+    entries.filter(holdsFile).forEach(({ file, state }) => crops.set(file, state.crop));
+  }
+
+  function write() {
+    const files = posted.map((file) => ({ name: file.name, size: file.size, crop: crops.get(file) ?? null }));
+
+    field.value = files.some(({ crop }) => crop !== null) ? JSON.stringify(files) : '';
+  }
+
+  function decorate() {
+    const { onChange } = element.ValueCallbackStore ?? {};
+
+    if (typeof onChange !== 'function') {
+      throw new Error(
+        'FilePond exposes no ValueCallbackStore.onChange handler, so the crop field cannot follow the posted files.',
+      );
+    }
+
+    const original = decoratedHandlers.get(onChange) ?? onChange;
+    const decorated = (list, ...rest) => {
+      if (!signal.aborted) {
+        posted = list.filter((value) => value instanceof File);
+        write();
+      }
+
+      return original(list, ...rest);
+    };
+
+    remember(element.currentEntries);
+    posted = element.currentEntries.filter(postsFile).map(({ file }) => file);
+    write();
+    decoratedHandlers.set(decorated, original);
+    element.ValueCallbackStore = { onChange: decorated };
+  }
+
+  signal.addEventListener('abort', element.on('updateEntries', (entries) => {
+    remember(entries);
+    write();
+  }));
+  element.addEventListener('connected', decorate, { signal });
+  decorate();
+
+  return controller;
+}
+
+/**
+ * View extension that reports the disabled state of the element when it changes. FilePond propagates the state from
+ * `formDisabledCallback`, which the browser calls while the `disabled` attribute of the element, or of an ancestor
+ * `<fieldset>`, changes, before control returns to the script that changed it. Prop: `onChange`, called with the
+ * state.
+ */
+export const DisabledStateSync = createExtension({
+  name: 'DisabledStateSync',
+  type: 'view',
+  props: { disabled: false, onChange: undefined },
+  factory: ({ didSetProps }) => {
+    didSetProps(({ disabled, onChange }) => onChange?.(disabled));
+
+    return { destroy() {} };
+  },
 });
 
 const instances = new Map();
-const snapshots = new Map();
+const snapshots = new WeakMap();
 const restoredAttributes = new WeakMap();
 let defined = false;
 
 /**
  * Maps an entry stored by `DataURLStore` to the posted value of encoded mode: the FilePond 4 File Encode shape
- * `{ name, type, data, metadata }` with the base64 payload without its `data:` prefix and the crop in `metadata`.
- * Values that are not data URLs, such as the stored value of a seeded entry, are posted unchanged.
+ * `{ name, type, data, metadata }` with the base64 payload without its `data:` prefix and the crop in `metadata`. Only
+ * an entry that holds a `File` and whose stored value is a data URL is encoded. Every other value, such as the stored
+ * value of a seeded entry, even one that starts with `data:`, is posted unchanged.
  *
  * @param {Object} entry FilePond entry.
  * @returns {*} Value to post for the entry.
@@ -81,7 +228,7 @@ let defined = false;
 export function toEncodedValue(entry) {
   const { crop, value } = entry.state;
 
-  if (typeof value !== 'string' || !value.startsWith('data:')) {
+  if (!holdsFile(entry) || typeof value !== 'string' || !value.startsWith('data:')) {
     return value;
   }
 
@@ -117,13 +264,20 @@ export function toFormValue(value) {
  * restores its own handler, so the replacement is set again. The list is copied, because the store empties the array
  * it passed when it is destroyed on disconnection. Aborting the returned controller removes the inputs.
  *
+ * The `name` and `form` attributes reach the inputs on the next microtask. The disabled state reaches them before the
+ * change of the `disabled` attribute returns, through the returned {@link DisabledStateSync} extension, so disabling
+ * the element and submitting the form in the same task, also with `form.submit()` or a serializer such as jQuery
+ * `serialize()`, leaves the values out.
+ *
  * @param {HTMLElement} element FilePond element.
- * @returns {AbortController} Controller that removes the inputs and the listeners.
+ * @returns {{controller: AbortController, extension: Array}} Controller that removes the inputs and the listeners,
+ * and the {@link DisabledStateSync} extension tuple to install on the element.
  */
 export function mirrorValues(element) {
   const controller = new AbortController();
   const { signal } = controller;
   const inputs = [];
+  let disabled = false;
   let values = [];
 
   function sync() {
@@ -143,7 +297,7 @@ export function mirrorValues(element) {
     inputs.forEach((input, index) => {
       input.name = element.getAttribute('name') ?? 'filepond';
       input.value = toFormValue(values[index]);
-      input.disabled = element.hasAttribute('disabled');
+      input.disabled = disabled || element.hasAttribute('disabled');
 
       if (form === null) {
         input.removeAttribute('form');
@@ -185,7 +339,21 @@ export function mirrorValues(element) {
   });
   store();
 
-  return controller;
+  return {
+    controller,
+    extension: [
+      DisabledStateSync,
+      {
+        onChange: (state) => {
+          disabled = state;
+
+          if (!signal.aborted) {
+            sync();
+          }
+        },
+      },
+    ],
+  };
 }
 
 /**
@@ -229,12 +397,55 @@ export function toEntry({ poster, value, ...file }) {
 }
 
 /**
+ * Whether the element accepts one file: FilePond 5 sets `maxFiles` to `1` for an input without `multiple`.
+ */
+function acceptsOneFile(element) {
+  return element.maxFiles === 1;
+}
+
+/**
+ * Returns FilePond's default extensions that add entries, adapted so that a file the user picks or drops replaces the
+ * entry of an element that accepts one file, as FilePond 4 did.
+ *
+ * FilePond 5.0.6 has no replace option. Once the list of a single-file element holds an entry, it propagates
+ * `preventAddEntries`, which disables the browse button, the file picker and dropping, and it discards an entry
+ * inserted past `maxFiles`. The adapted `FileInputSource` and `EntryListView` remove the current entry before they
+ * insert a picked or dropped file, and the four extensions that read `preventAddEntries` receive `false` while the
+ * element accepts one file. Elements that accept several files keep FilePond's behavior. The `<file-pond>` element of
+ * FilePond 5.0.6 installs no paste source.
+ *
+ * @param {HTMLElement} element FilePond element.
+ * @returns {Array} Adapted `FileInputSource`, `EntryListView`, `SourceDescriptionView` and `SourceListView`.
+ */
+export function createReplacingExtensions(element) {
+  const props = (values) => (acceptsOneFile(element) ? { ...values, preventAddEntries: false } : values);
+  const replace = (manager) => ({
+    ...manager,
+    insertEntries: (entries, index) => {
+      if (acceptsOneFile(element) && [entries].flat().length > 0) {
+        manager.removeEntries();
+      }
+
+      manager.insertEntries(entries, index);
+    },
+  });
+  const keep = (manager) => manager;
+
+  return [
+    adaptExtension(FileInputSource, { context: replace, props }),
+    adaptExtension(EntryListView, { context: replace, props }),
+    adaptExtension(SourceDescriptionView, { context: keep, props }),
+    adaptExtension(SourceListView, { context: keep, props }),
+  ];
+}
+
+/**
  * Resolves the extension list of an element: the configured registry extensions in configuration order, then the
- * cropper (after every configured transform, so it edits the transformed file), the crop field and the encoded store.
+ * cropper (after every configured transform, so it edits the transformed file) and the encoded store.
  *
  * @param {Object} config Widget configuration.
  * @returns {Array} Extension tuples for the `extensions` property.
- * @throws {Error} When an extension is not in the registry or the crop field does not exist.
+ * @throws {Error} When an extension is not in the registry.
  */
 export function createExtensions(config) {
   const { cropper, encoded, extensions } = config;
@@ -247,19 +458,10 @@ export function createExtensions(config) {
   });
 
   if (cropper) {
+    // `inputId` names the crop field, see `findCropField()`; it is not a `CropperTransform` prop.
     const { inputId, ...options } = cropper;
 
     list.push([CropperTransform, options]);
-
-    if (inputId) {
-      const element = document.getElementById(inputId);
-
-      if (element === null) {
-        throw new Error(`FilePond crop input "${inputId}" was not found.`);
-      }
-
-      list.push([CropFieldSync, { element }]);
-    }
   }
 
   if (encoded === true) {
@@ -267,6 +469,29 @@ export function createExtensions(config) {
   }
 
   return list;
+}
+
+/**
+ * Returns the crop companion field named by `config.cropper.inputId`, or `null` when the configuration names none.
+ *
+ * @param {Object} config Widget configuration.
+ * @returns {HTMLInputElement|null} Crop companion field.
+ * @throws {Error} When the named field does not exist.
+ */
+export function findCropField(config) {
+  const inputId = config.cropper?.inputId;
+
+  if (!inputId) {
+    return null;
+  }
+
+  const field = document.getElementById(inputId);
+
+  if (field === null) {
+    throw new Error(`FilePond crop input "${inputId}" was not found.`);
+  }
+
+  return field;
 }
 
 /**
@@ -353,7 +578,7 @@ function mount(id) {
   }
 
   if (target.localName === 'file-pond') {
-    return { element: target, input: snapshots.get(id) ?? rebuildInput(target) };
+    return { element: target, input: snapshots.get(target) ?? rebuildInput(target) };
   }
 
   if (!target.matches('input[type="file"]')) {
@@ -365,13 +590,19 @@ function mount(id) {
   return { element: target.closest('file-pond') ?? wrap(target), input };
 }
 
+/**
+ * Defines the `<file-pond>` element once. FilePond moves the attributes of the file input of each element to the
+ * element and removes the input on connection, so a copy of the input of each element on the page is kept first, keyed
+ * by the element, for `destroy()` to restore. An element connected later, such as one inserted by PJAX with the id of a
+ * previous element, has no copy: its input is rebuilt from the attributes FilePond moved to it.
+ */
 function define() {
   if (defined) {
     return;
   }
 
   document.querySelectorAll('file-pond > input[type="file"][id]').forEach((input) => {
-    snapshots.set(input.id, input.cloneNode());
+    snapshots.set(input.parentElement, input.cloneNode());
   });
   defineFilePond({});
   defined = true;
@@ -429,15 +660,24 @@ export function restoreOnReset(element, entries) {
   return controller;
 }
 
-function configure(element, config, extensions) {
+function configure(element, config, extensions, cropField) {
   const encoded = config.encoded === true;
   const controllers = [];
-
-  element.extensions = extensions;
-  element.EntryListView = { template: createTemplate(encoded) };
+  const list = [...extensions, ...createReplacingExtensions(element)];
 
   if (encoded) {
-    controllers.push(mirrorValues(element));
+    const { controller, extension } = mirrorValues(element);
+
+    controllers.push(controller);
+    list.push(extension);
+  }
+
+  element.extensions = list;
+  element.EntryListView = { template: createTemplate(encoded) };
+
+  // Encoded payloads carry their crop in `metadata`; the crop field belongs to multipart mode.
+  if (cropField !== null && !encoded) {
+    controllers.push(syncCropField(element, cropField));
   }
 
   if (config.workersUrl) {
@@ -468,10 +708,11 @@ export function get(id) {
 
 /**
  * Destroys the instance created for the given input id: the form reset listener and, in encoded mode, the hidden value
- * inputs are removed, the `<file-pond>` element is replaced by a clone of the original input, which FilePond had
- * removed, and FilePond tears down the element's extensions. The attributes of the element, such as `class`, `form`, `style`, `data-*` and `aria-*`, are kept for the
- * element that `create()` builds around the input again; attributes that FilePond manages or copies from the input are
- * not.
+ * inputs are removed, the `<file-pond>` element is replaced by a copy of its original input, which FilePond had
+ * removed, or by an input rebuilt from the element when the element was connected after the first `create()`, and
+ * FilePond tears down the element's extensions. The attributes of the element, such as `class`, `form`, `style`,
+ * `data-*` and `aria-*`, are kept for the element that `create()` builds around the input again; attributes that
+ * FilePond manages or copies from the input are not.
  *
  * @param {string} id Input id.
  * @returns {boolean} Whether an instance was destroyed.
@@ -497,7 +738,8 @@ export function destroy(id) {
  * The input may be wrapped in `<file-pond>` by the server or bare, in which case it is wrapped in an element with the
  * class `filepond`, or with the attributes its previous element had when it was destroyed. Configuration keys:
  * `extensions` (`{ name: options }` from the registry), `cropper` (`CropperTransform` props plus `inputId` of the crop
- * field), `encoded`, `entries`, `locale`, `noAttribution` and `workersUrl`.
+ * field, which multipart mode writes, see {@link syncCropField}), `encoded`, `entries`, `locale`, `noAttribution` and
+ * `workersUrl`.
  *
  * @param {string} id Input id.
  * @param {Object} [config] Widget configuration.
@@ -506,13 +748,14 @@ export function destroy(id) {
  */
 export function create(id, config = {}) {
   const extensions = createExtensions(config);
+  const cropField = findCropField(config);
 
   destroy(id);
 
   const { element, input } = mount(id);
 
   define();
-  instances.set(id, { element, input, controllers: configure(element, config, extensions) });
+  instances.set(id, { element, input, controllers: configure(element, config, extensions, cropField) });
 
   return element;
 }

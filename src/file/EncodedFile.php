@@ -12,7 +12,10 @@ use yii\web\UploadedFile;
 use yii2\extensions\filepond\exception\Message;
 
 use function array_is_list;
+use function array_map;
+use function array_values;
 use function base64_decode;
+use function count;
 use function file_get_contents;
 use function get_debug_type;
 use function is_array;
@@ -202,14 +205,19 @@ final readonly class EncodedFile
     /**
      * Creates the files of one multipart FilePond input, attaching the crop state posted in its companion crop input.
      *
-     * The crop input holds a JSON array of `{name, size, crop}` entries, where `crop` is `{rect: {x, y, width, height},
-     * aspectRatio}` or `null`. Each upload receives the first unused entry with the same client name and byte size as
-     * its `crop` metadata; entries without a matching upload, such as those of kept files, are ignored.
+     * The crop input holds a JSON array of `{name, size, crop}` entries, one per file the widget posted, in the order
+     * of the uploads, where `crop` is `{rect: {x, y, width, height}, aspectRatio}` or `null`; it is empty when no file
+     * was cropped. The entries are paired with the uploads by position, because PHP may change the client name of an
+     * upload, for example `"` becomes `%22` and a `\` keeps only the part after it, so `name` only describes the
+     * file. Pass every upload of the input, in the order PHP received them. A crop input with another number of entries
+     * than uploads, or an entry whose `size` differs from the upload at its position, throws instead of attaching a crop
+     * to the wrong file or dropping it.
      *
      * @param array<array-key, UploadedFile> $files Uploaded files, for example from {@see UploadedFile::getInstances()}.
      * @param string|null $cropJson Value of the companion crop input, or `null` or an empty string when absent.
      *
-     * @throws InvalidArgumentException if an upload reports a PHP upload error, or the crop input is malformed.
+     * @throws InvalidArgumentException if an upload reports a PHP upload error, the crop input is malformed, or its
+     * entries do not match the uploads in number or size.
      * @throws RuntimeException if a temporary file cannot be read.
      *
      * @return list<self> Files in upload order.
@@ -217,23 +225,30 @@ final readonly class EncodedFile
     public static function fromUploadedFiles(array $files, string|null $cropJson): array
     {
         $entries = self::parseCropEntries($cropJson);
+        $files = array_values($files);
+
+        if ($entries === []) {
+            return array_map(self::fromUploadedFile(...), $files);
+        }
+
+        if (count($files) > count($entries)) {
+            throw self::countMismatch($entries, $files);
+        }
 
         $result = [];
 
-        foreach ($files as $file) {
-            $metadata = [];
+        foreach ($entries as $index => ['size' => $size, 'crop' => $crop]) {
+            $file = $files[$index] ?? throw self::countMismatch($entries, $files);
 
-            foreach ($entries as $index => $entry) {
-                if ($entry['name'] === $file->name && $entry['size'] === $file->size) {
-                    unset($entries[$index]);
+            $upload = self::fromUploadedFile($file, $crop === null ? [] : ['crop' => $crop]);
 
-                    $metadata = $entry['crop'] === null ? [] : ['crop' => $entry['crop']];
-
-                    break;
-                }
+            if ($upload->getSize() !== $size) {
+                throw new InvalidArgumentException(
+                    Message::CROP_INPUT_SIZE_MISMATCH->getMessage($index, $size, $upload->name, $upload->getSize()),
+                );
             }
 
-            $result[] = self::fromUploadedFile($file, $metadata);
+            $result[] = $upload;
         }
 
         return $result;
@@ -359,6 +374,21 @@ final readonly class EncodedFile
     }
 
     /**
+     * Creates the exception for a crop input that lists another number of files than the uploads.
+     *
+     * @param list<mixed> $entries Crop input entries.
+     * @param list<UploadedFile> $files Uploaded files.
+     *
+     * @return InvalidArgumentException Exception reporting both counts.
+     */
+    private static function countMismatch(array $entries, array $files): InvalidArgumentException
+    {
+        return new InvalidArgumentException(
+            Message::CROP_INPUT_COUNT_MISMATCH->getMessage(count($entries), count($files)),
+        );
+    }
+
+    /**
      * Creates a file from one item of the request value.
      *
      * @param mixed $item JSON string or decoded payload.
@@ -421,7 +451,8 @@ final readonly class EncodedFile
      *
      * @throws InvalidArgumentException if the JSON is malformed, is not an array, or an entry has an invalid shape.
      *
-     * @return array<int, array{name: string, size: int, crop: array<array-key, mixed>|null}> Validated entries.
+     * @return list<array{size: int, crop: array<array-key, mixed>|null}> Validated entries, without the `name` that
+     * only describes the file.
      */
     private static function parseCropEntries(string|null $cropJson): array
     {
@@ -476,7 +507,7 @@ final readonly class EncodedFile
                 );
             }
 
-            $entries[$index] = ['name' => $name, 'size' => $size, 'crop' => $crop];
+            $entries[] = ['size' => $size, 'crop' => $crop];
         }
 
         return $entries;

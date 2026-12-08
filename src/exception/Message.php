@@ -20,6 +20,13 @@ enum Message: string
      */
     case CROP_ASPECT_RATIO_REQUIRES_CROP = "The 'cropAspectRatio' option requires 'crop' to be enabled.";
     /**
+     * Error when the crop input lists a different number of files than the uploads it is paired with.
+     *
+     * Format: "Crop input lists %d files, but %d uploads were given."
+     */
+    case CROP_INPUT_COUNT_MISMATCH = 'Crop input lists %d files, but %d uploads were given.';
+
+    /**
      * Error when a crop input entry is not a JSON object.
      *
      * Format: "Crop input entry %d must be a JSON object; received '%s'."
@@ -46,6 +53,14 @@ enum Message: string
      * Format: "Crop input must be a JSON array of entries."
      */
     case CROP_INPUT_INVALID_PAYLOAD = 'Crop input must be a JSON array of entries.';
+
+    /**
+     * Error when a crop input entry describes a file of another size than the upload at the same position.
+     *
+     * Format: "Crop input entry %d describes %d bytes, but upload '%s' at that position has %d bytes."
+     */
+    case CROP_INPUT_SIZE_MISMATCH = "Crop input entry %d describes %d bytes, but upload '%s' at that position has %d "
+        . 'bytes.';
 
     /**
      * Error when cropper options are configured without enabling the crop editor.

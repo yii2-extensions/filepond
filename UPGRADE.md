@@ -36,7 +36,8 @@ Rename these widget properties:
   input (or `cropInputName`); read it with `EncodedFile::fromUploadedFiles()`. The crop state is now
   `{rect, aspectRatio}`: `rect` is unchanged, `aspectRatio` holds the active preset as width divided by height (formerly
   `selectionRatio`) instead of the rectangle's height-to-width ratio, and `center`, `flip`, `rotation`, `scaleToFit`,
-  and `zoom` were removed.
+  and `zoom` were removed. `ImageCropper` now reduces a rectangle it clamps to the image to that `aspectRatio`, so do
+  not pass it crop states posted by forms of earlier releases.
 - `cropAspectRatio` and `cropper` now require `crop`; either one without it throws `InvalidConfigException`.
 - In encoded mode, kept seeded entries post their `value`. Set `allowValues` on `EncodedFileValidator` and split the
   request value with `EncodedFile::partition()` instead of discarding the stored identifier before validation.

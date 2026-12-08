@@ -86,7 +86,7 @@ echo FilePond::widget(
 ```
 
 The stored file is listed with its poster image. While it stays in the list, the form posts its `value`, `logo.svg`, as
-a plain string in place of a file. In single-file mode the user removes the kept file before choosing a new one.
+a plain string in place of a file. In single-file mode a file the user chooses or drops replaces the kept file.
 Authorize kept values on the server; see [update forms](uploads.md#update-forms-and-kept-files).
 
 ## Multiple files with limits

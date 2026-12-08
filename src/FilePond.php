@@ -107,8 +107,9 @@ final class FilePond extends InputWidget
      * Existing files shown when the widget loads, for example on update forms.
      *
      * Each entry is an object with `name`, `size`, `type`, an optional `poster` image URL, and an optional `value`
-     * string posted in place of a file so the form can keep it. Relative `poster` URLs are converted to absolute URLs;
-     * URLs with a scheme, including `data:` URIs, and protocol-relative URLs are kept as given.
+     * string posted as given in place of a file so the form can keep it. Relative `poster` URLs are converted to
+     * absolute URLs; URLs with a scheme, including `data:` URIs, and protocol-relative URLs are kept as given. Without
+     * {@see $multiple}, a file the user chooses or drops replaces the seeded entry.
      *
      * @var list<array<string, mixed>>
      */
@@ -127,7 +128,9 @@ final class FilePond extends InputWidget
      * `ImageBitmapTransform` options, such as `width`, `height`, `type`, or `compression`; empty to disable the
      * transform.
      *
-     * When configured, every image is re-encoded in the browser before it is posted.
+     * When configured, every image is re-encoded in the browser before it is posted. When the output type differs from
+     * the type of the source, the posted file name takes the extension of the output type, for example `photo.png`
+     * re-encoded as WebP is posted as `photo.webp`.
      *
      * @var array<string, mixed>
      */
@@ -460,8 +463,9 @@ final class FilePond extends InputWidget
      * Renders the `<file-pond>` host with the native file input, plus the hidden crop input in multipart crop mode.
      *
      * Classes and other widget options go on the host, without `form-control`, because FilePond removes the native
-     * input once it upgrades the element. A string `form` option also goes on the crop input, so the crop is posted
-     * with the form that receives the files.
+     * input once it upgrades the element. The `disabled` and `form` options also go on the native input, so it is
+     * disabled and posts with the named form before the upgrade and without JavaScript. A string `form` option also
+     * goes on the crop input, so the crop is posted with the form that receives the files.
      *
      * @return string Rendered markup.
      */
@@ -491,6 +495,12 @@ final class FilePond extends InputWidget
             ->accept($this->acceptedFileTypes === [] ? null : implode(',', $this->acceptedFileTypes))
             ->multiple($this->multiple ? true : null)
             ->required($this->required ? true : null)
+            ->attributes(
+                [
+                    'disabled' => $attributes['disabled'] ?? null,
+                    'form' => $attributes['form'] ?? null,
+                ],
+            )
             ->render();
 
         $html = '<file-pond' . Attributes::render($attributes) . ">\n{$input}\n</file-pond>";

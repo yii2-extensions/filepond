@@ -8,10 +8,6 @@ use yii2\extensions\filepond\tests\FilePondTest;
 
 /**
  * Data provider for {@see FilePondTest} test cases.
- *
- * Provides widget configurations with their expected crop input names, widget options with their expected crop mode
- * markup, malformed crop aspect ratios, seeded entries with their expected `poster` values, and application languages
- * with their expected locale codes.
  */
 final class FilePondProvider
 {
@@ -27,8 +23,9 @@ final class FilePondProvider
         ];
         yield 'form option' => [
             ['form' => 'upload-form'],
-            "<file-pond class=\"filepond\" form=\"upload-form\">\n<input id=\"w0\" name=\"avatar\" type=\"file\">\n"
-            . "</file-pond>\n" . '<input id="w0-crop" name="avatar_crop" type="hidden" form="upload-form">',
+            "<file-pond class=\"filepond\" form=\"upload-form\">\n"
+            . "<input id=\"w0\" name=\"avatar\" type=\"file\" form=\"upload-form\">\n</file-pond>\n"
+            . '<input id="w0-crop" name="avatar_crop" type="hidden" form="upload-form">',
         ];
     }
 
@@ -119,6 +116,36 @@ final class FilePondProvider
         yield 'language without bundled locale' => [
             'xx',
             'en-gb',
+        ];
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function nativeInputFormOptions(): iterable
+    {
+        yield 'disabled' => [
+            ['disabled' => true],
+            "<file-pond class=\"filepond\" disabled>\n<input id=\"w0\" name=\"avatar\" type=\"file\" disabled>\n</file-pond>",
+        ];
+        yield 'disabled as string' => [
+            ['disabled' => 'disabled'],
+            "<file-pond class=\"filepond\" disabled=\"disabled\">\n"
+            . "<input id=\"w0\" name=\"avatar\" type=\"file\" disabled=\"disabled\">\n</file-pond>",
+        ];
+        yield 'enabled and no form' => [
+            ['disabled' => false, 'form' => null],
+            "<file-pond class=\"filepond\">\n<input id=\"w0\" name=\"avatar\" type=\"file\">\n</file-pond>",
+        ];
+        yield 'form' => [
+            ['form' => 'upload-form'],
+            "<file-pond class=\"filepond\" form=\"upload-form\">\n"
+            . "<input id=\"w0\" name=\"avatar\" type=\"file\" form=\"upload-form\">\n</file-pond>",
+        ];
+        yield 'form and disabled' => [
+            ['form' => 'upload-form', 'disabled' => true],
+            "<file-pond class=\"filepond\" form=\"upload-form\" disabled>\n"
+            . "<input id=\"w0\" name=\"avatar\" type=\"file\" form=\"upload-form\" disabled>\n</file-pond>",
         ];
     }
 
