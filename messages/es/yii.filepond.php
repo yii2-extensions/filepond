@@ -24,6 +24,7 @@ return [
     'Cancel' => 'Cancelar',
     'Edit image' => 'Editar imagen',
     'Free' => 'Libre',
+    'PDF preview' => 'Vista previa del PDF',
     'Reset' => 'Restablecer',
     'The uploaded file is not a valid FilePond payload.' => 'El archivo subido no es una carga útil válida de FilePond.',
     'Zoom in' => 'Acercar',

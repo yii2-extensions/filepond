@@ -1,9 +1,10 @@
 /**
  * Builds the browser assets of the package into `src/asset/dist/` and the upstream locales into `src/i18n/locale/`.
  *
- * - `yii2-filepond.js` / `.min.js`: esbuild IIFE bundle of the runtime entry, FilePond 5, Cropper.js and the cropper
- *   extension. It adds only `window.yii2FilePond`.
- * - `yii2-filepond.css` / `.min.css`: light-DOM styles of the widget host and the cropper dialog.
+ * - `yii2-filepond.js` / `.min.js`: esbuild IIFE bundle of the runtime entry, FilePond 5, Cropper.js, the cropper
+ *   extension and the PDF preview. It adds only `window.yii2FilePond`.
+ * - `yii2-filepond.css` / `.min.css`: light-DOM styles of the widget host, the cropper dialog and the PDF preview
+ *   frame.
  * - `workers/*.js`: FilePond worker scripts, served through `workersUrl` under a strict `worker-src` policy.
  * - `THIRD-PARTY-NOTICES.txt`: the license text of every npm package bundled into the scripts or copied as a worker,
  *   read from `node_modules`; the script banner points to it. A bundled package without a license file fails the build.
@@ -23,7 +24,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'src/asset/dist');
 const FILEPOND = join(ROOT, 'node_modules/filepond/esm');
 const ENTRY = join(ROOT, 'src/asset/widget/filepond-widget.js');
-const STYLES = ['src/asset/widget/filepond-widget.css', 'src/asset/cropper/filepond-cropper.css'];
+const STYLES = [
+  'src/asset/widget/filepond-widget.css',
+  'src/asset/cropper/filepond-cropper.css',
+  'src/asset/pdf/filepond-pdf-preview.css',
+];
 const WORKERS = ['readFileWorker.js', 'transformImageWorker.js'];
 const LOCALES = join(ROOT, 'src/i18n/locale');
 const PACKAGE_LOCALES = ['hy-am', 'ru-ru'];

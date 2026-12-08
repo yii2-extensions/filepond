@@ -156,7 +156,7 @@ final class FilePondTest extends TestCase
         self::assertStringContainsString(
             '"cropper":{"aspectRatio":"4:3","aspectRatios":["free","4:3"],"labels":{"apply":"Crop","cancel":"Cancel",'
             . '"free":"Free","reset":"Reset","title":"Edit image","zoomIn":"Zoom in","zoomOut":"Zoom out"},'
-            . '"options":{"container":"#editor"},"inputId":"w0-crop"}});',
+            . '"options":{"container":"#editor"},"inputId":"w0-crop"},"pdfPreview":null});',
             self::script($view),
             'Custom presets, labels, and options must be merged over the defaults.',
         );
@@ -180,7 +180,7 @@ final class FilePondTest extends TestCase
         self::assertStringContainsString(
             '"cropper":{"aspectRatio":null,"aspectRatios":["free","1:1","16:9","4:3","3:2"],"labels":{"apply":"Apply",'
             . '"cancel":"Cancel","free":"Free","reset":"Reset","title":"Edit image","zoomIn":"Zoom in",'
-            . '"zoomOut":"Zoom out"},"options":{},"inputId":"w0-crop"}});',
+            . '"zoomOut":"Zoom out"},"options":{},"inputId":"w0-crop"},"pdfPreview":null});',
             self::script($view),
             'Defaults must be emitted with an empty options object.',
         );
@@ -244,9 +244,36 @@ final class FilePondTest extends TestCase
             'Encoded mode must be enabled.',
         );
         self::assertStringEndsWith(
-            '"options":{},"inputId":null}});',
+            '"options":{},"inputId":null},"pdfPreview":null});',
             self::script($view),
             'Crop input ID must be null in encoded mode.',
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     * @param array<string, mixed> $expected
+     */
+    #[DataProviderExternal(FilePondProvider::class, 'pdfUrls')]
+    public function testEntriesConvertRelativePdfUrls(array $entry, array $expected): void
+    {
+        $this->mockWebApplication();
+
+        $view = $this->view();
+
+        FilePond::widget(
+            [
+                'name' => 'file',
+                'pdfPreview' => true,
+                'entries' => [$entry],
+                'view' => $view,
+            ],
+        );
+
+        self::assertSame(
+            [$expected],
+            self::config($view)['entries'] ?? null,
+            'Only relative PDF URLs must be made absolute.',
         );
     }
 
@@ -270,7 +297,7 @@ final class FilePondTest extends TestCase
         );
 
         self::assertStringContainsString(
-            ',"entries":[' . Json::htmlEncode($expected) . '],"cropper":null});',
+            ',"entries":[' . Json::htmlEncode($expected) . '],"cropper":null,"pdfPreview":null});',
             self::script($view),
             'Only relative poster URLs must be made absolute.',
         );
@@ -304,7 +331,8 @@ final class FilePondTest extends TestCase
 
         self::assertStringContainsString(
             ',"entries":[{"name":"a.png","poster":"https:\/\/example.com\/a.png","value":"a"},'
-            . '{"name":"b.png","poster":"https:\/\/example.com\/b.png","value":"b"}],"cropper":null});',
+            . '{"name":"b.png","poster":"https:\/\/example.com\/b.png","value":"b"}],'
+            . '"cropper":null,"pdfPreview":null});',
             self::script($view),
             'Every seeded entry must be emitted as a list in its configured order.',
         );
@@ -542,6 +570,87 @@ final class FilePondTest extends TestCase
         );
     }
 
+    public function testPdfPreviewEmitsDefaultHeightAndTitle(): void
+    {
+        $this->mockWebApplication();
+
+        $view = $this->view();
+
+        $html = FilePond::widget(
+            [
+                'name' => 'documents',
+                'pdfPreview' => true,
+                'view' => $view,
+            ],
+        );
+
+        self::assertSame(
+            "<file-pond class=\"filepond\">\n<input id=\"w0\" name=\"documents\" type=\"file\">\n</file-pond>",
+            $html,
+            'The preview must not change the markup.',
+        );
+        self::assertStringEndsWith(
+            ',"cropper":null,"pdfPreview":{"height":320,"labels":{"title":"PDF preview"}}});',
+            self::script($view),
+            'Default height and title expected.',
+        );
+        self::assertSame(
+            [],
+            self::config($view)['extensions'] ?? null,
+            'The runtime installs the preview extension itself.',
+        );
+    }
+
+    public function testPdfPreviewEmitsHeightAndTranslatedTitle(): void
+    {
+        $this->mockWebApplication(['language' => 'es']);
+
+        $view = $this->view();
+
+        FilePond::widget(
+            [
+                'name' => 'documents',
+                'pdfPreview' => true,
+                'pdfPreviewHeight' => 1,
+                'view' => $view,
+            ],
+        );
+
+        self::assertSame(
+            [
+                'height' => 1,
+                'labels' => ['title' => 'Vista previa del PDF'],
+            ],
+            self::config($view)['pdfPreview'] ?? null,
+            'Configured height and translated title expected.',
+        );
+    }
+
+    public function testPdfPreviewHeightWithoutPdfPreviewEmitsNoPreview(): void
+    {
+        $this->mockWebApplication();
+
+        $view = $this->view();
+
+        FilePond::widget(
+            [
+                'name' => 'documents',
+                'pdfPreviewHeight' => 480,
+                'view' => $view,
+            ],
+        );
+
+        self::assertArrayHasKey(
+            'pdfPreview',
+            self::config($view),
+            'The key must always be emitted.',
+        );
+        self::assertNull(
+            self::config($view)['pdfPreview'],
+            'The preview stays off without pdfPreview.',
+        );
+    }
+
     public function testRegistersAssetAndDefaultConfigAtEndPosition(): void
     {
         $this->mockWebApplication();
@@ -568,7 +677,7 @@ final class FilePondTest extends TestCase
         self::assertSame(
             'yii2FilePond.create("w0", {"encoded":false,"noAttribution":false,"workersUrl":null,"locale":'
             . Json::htmlEncode(self::bundledLocale('en-gb'))
-            . ',"extensions":{},"entries":[],"cropper":null});',
+            . ',"extensions":{},"entries":[],"cropper":null,"pdfPreview":null});',
             self::script($view),
             'Default configuration must match the runtime contract.',
         );
@@ -648,7 +757,7 @@ final class FilePondTest extends TestCase
             . '"poster":"https:\/\/example.com\/a.jpg","value":"a.jpg"}],'
             . '"cropper":{"aspectRatio":"1:1","aspectRatios":["free","1:1","16:9","4:3","3:2"],'
             . '"labels":{"apply":"Apply","cancel":"Cancel","free":"Free","reset":"Reset","title":"Edit image",'
-            . '"zoomIn":"Zoom in","zoomOut":"Zoom out"},"options":{},"inputId":"w0-crop"}});',
+            . '"zoomIn":"Zoom in","zoomOut":"Zoom out"},"options":{},"inputId":"w0-crop"},"pdfPreview":null});',
             self::script($view),
             'Configuration must match the runtime contract.',
         );
@@ -670,6 +779,25 @@ final class FilePondTest extends TestCase
                 'crop' => true,
                 'cropAspectRatio' => $ratio,
             ]
+        );
+    }
+
+    #[DataProviderExternal(FilePondProvider::class, 'invalidPdfPreviewHeights')]
+    public function testThrowInvalidConfigExceptionForNonPositivePdfPreviewHeight(int $height): void
+    {
+        $this->mockWebApplication();
+
+        $this->expectException(InvalidConfigException::class);
+        $this->expectExceptionMessage(
+            Message::INVALID_PDF_PREVIEW_HEIGHT->getMessage($height),
+        );
+
+        new FilePond(
+            [
+                'name' => 'file',
+                'pdfPreview' => true,
+                'pdfPreviewHeight' => $height,
+            ],
         );
     }
 

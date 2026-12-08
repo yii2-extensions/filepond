@@ -21,6 +21,7 @@ final class MessageTranslationProvider
         'Cancel',
         'Edit image',
         'Free',
+        'PDF preview',
         'Reset',
         'The uploaded file is not a valid FilePond payload.',
         'Zoom in',

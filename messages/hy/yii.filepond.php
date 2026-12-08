@@ -24,6 +24,7 @@ return [
     'Cancel' => 'Չեղարկել',
     'Edit image' => 'Խմբագրել պատկերը',
     'Free' => 'Ազատ',
+    'PDF preview' => 'PDF-ի նախադիտում',
     'Reset' => 'Վերականգնել',
     'The uploaded file is not a valid FilePond payload.' => 'Վերբեռնված ֆայլը FilePond-ի վավեր բեռնվածք չէ։',
     'Zoom in' => 'Մեծացնել',

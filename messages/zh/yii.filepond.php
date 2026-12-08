@@ -24,6 +24,7 @@ return [
     'Cancel' => '取消',
     'Edit image' => '编辑图片',
     'Free' => '自由',
+    'PDF preview' => 'PDF 预览',
     'Reset' => '重置',
     'The uploaded file is not a valid FilePond payload.' => '上传的文件不是有效的 FilePond 数据。',
     'Zoom in' => '放大',

@@ -78,15 +78,15 @@ return [
 ```
 
 The bootstrap never overrides a `yii.filepond` translation source configured by the application. The category holds the
-crop editor labels and the `EncodedFileValidator` message. The widget and `EncodedFileValidator` need it; without it,
-both throw.
+crop editor labels, the PDF preview label, and the `EncodedFileValidator` message. The widget and `EncodedFileValidator`
+need it; without it, both throw.
 
 ## Translations
 
 The widget loads the bundled FilePond locale closest to `Yii::$app->language`: the 25 upstream FilePond 5 locales, plus
-Russian and Armenian locales maintained by the package. Other languages use English. The crop editor labels and the
-validator message ship in the `yii.filepond` category for Armenian, Chinese, French, German, Polish, Portuguese,
-Russian, and Spanish. See [locale](configuration.md#locale) for the resolution rules and overrides.
+Russian and Armenian locales maintained by the package. Other languages use English. The crop editor labels, the PDF
+preview label, and the validator message ship in the `yii.filepond` category for Armenian, Chinese, French, German,
+Polish, Portuguese, Russian, and Spanish. See [locale](configuration.md#locale) for the resolution rules and overrides.
 
 ## Content Security Policy
 
@@ -96,6 +96,11 @@ The widget registers its initialization script inline with `View::registerJs()` 
 FilePond reads files and transforms images in Web Workers. By default it creates them from `blob:` URLs, which needs
 `worker-src blob:`. Image previews and the crop editor display the selected files through `blob:` object URLs, so a
 policy that restricts `img-src` must also allow `blob:`, and the hosts of any poster URLs given in `entries`.
+
+`pdfPreview` shows PDF files in an `<iframe>`: a policy that restricts `frame-src`, or `child-src` or `default-src`
+without `frame-src`, must allow `blob:` for chosen files and the origin of any `pdf` URLs given in `entries`, usually
+`'self'`. The preview uses no `<object>` or `<embed>`, so `object-src 'none'` can stay. Where `blob:` frames are
+refused, chosen files keep the plain entry; see [PDF preview](configuration.md#pdf-preview).
 
 Under a policy such as `worker-src 'self'`, point `workersUrl` at the published `workers` directory of the bundle
 instead:

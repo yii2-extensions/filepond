@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     coverage: {
       provider: 'v8',
-      include: ['src/asset/cropper/*.js', 'src/asset/widget/*.js'],
+      include: ['src/asset/cropper/*.js', 'src/asset/pdf/*.js', 'src/asset/widget/*.js'],
       reporter: ['text'],
       reportsDirectory: 'runtime/coverage-js',
       thresholds: {

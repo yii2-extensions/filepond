@@ -13,6 +13,7 @@ Rename these widget properties:
 | `allowFileRename`      | `rename`, an array of `FileNameTransform` options or `null`  |
 | `allowImageTransform`  | `imageTransform`, an array of `ImageBitmapTransform` options |
 | `allowImageEdit`       | `crop`                                                       |
+| `allowPdfPreview`      | `pdfPreview`                                                 |
 | `imageCropAspectRatio` | `cropAspectRatio`                                            |
 | `files`                | `entries`                                                    |
 | `config`               | `extensions`                                                 |
@@ -22,9 +23,12 @@ Rename these widget properties:
   files with `UploadedFile`, or set `'encoded' => true` to keep posting JSON payloads. The encoded payload,
   `{name, type, data, metadata}`, is unchanged, so `EncodedFile::fromInput()` and `EncodedFileValidator` keep working.
 - Remove `allowFilePoster`, `allowFileSizeValidation`, `allowFileTypeValidation`, `allowImageCrop`,
-  `allowImageExifOrientation`, `allowImagePreview`, `allowPdfPreview`, and `cdn`. Validators are installed only when
-  their limits are set, image previews are always shown, and browsers apply EXIF orientation themselves. PDF preview has
-  no replacement, and the bundle is always published from the package.
+  `allowImageExifOrientation`, `allowImagePreview`, and `cdn`. Validators are installed only when their limits are set,
+  image previews are always shown, browsers apply EXIF orientation themselves, and the bundle is always published from
+  the package.
+- Move the `pdfPreviewHeight` key of `config` to the `pdfPreviewHeight` property; `pdfComponentExtraParams` has no
+  equivalent. `pdfPreview` previews only entries of type `application/pdf` (FilePond 4 also matched types ending in
+  `pdf`, such as `application/x-pdf`), and a seeded entry only when it carries a `pdf` URL in `entries`.
 - Move FilePond 4 options from `config` to FilePond 5 extension options keyed by extension name in `extensions`, for
   example `fileRenameFunction` to `['FileNameTransform' => ['renameEntry' => ...]]`. Move `label*` options to `locale`
   keys; FilePond 4 option names have no effect.
@@ -59,10 +63,11 @@ Rename these widget properties:
 - FilePond texts no longer come from the `yii.filepond` category: the widget loads the bundled FilePond 5 locale for the
   application language. Move translations of the removed FilePond 4 label messages, such as
   `Drag & Drop your files or ...`, `File is too large` or `Maximum file size is {filesize}`, to `locale` keys, per
-  widget or through `Yii::$container->set(FilePond::class, ['locale' => [...]])`. The category keeps the crop editor
-  labels and the `EncodedFileValidator` message.
+  widget or through `Yii::$container->set(FilePond::class, ['locale' => [...]])`. The category holds the crop editor
+  labels, the PDF preview label, and the `EncodedFileValidator` message.
 - Supported browsers are about Chrome 110, Firefox 115, Safari 16.4, or later. Under a Content Security Policy, allow
-  `img-src blob:`, and either allow `worker-src blob:` or point `workersUrl` at the published `workers` directory.
+  `img-src blob:`, and either allow `worker-src blob:` or point `workersUrl` at the published `workers` directory. With
+  `pdfPreview`, allow `frame-src blob:` instead of `object-src blob:`.
 
 ## 0.2.0
 

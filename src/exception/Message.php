@@ -169,6 +169,13 @@ enum Message: string
     case INVALID_IMAGE_PROCESSING_LIMIT = "Image processing limit '%s' must be a positive integer.";
 
     /**
+     * Error when the PDF preview height is zero or negative.
+     *
+     * Format: "PDF preview height must be a positive number of pixels; received %d."
+     */
+    case INVALID_PDF_PREVIEW_HEIGHT = 'PDF preview height must be a positive number of pixels; received %d.';
+
+    /**
      * Error when a FilePond locale file does not return an array keyed by message name.
      *
      * Format: "FilePond locale file '%s' must return an array keyed by message name."

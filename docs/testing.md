@@ -149,11 +149,11 @@ composer static -- --memory-limit=512M
 ## JavaScript tests (Vitest)
 
 Install the Node.js toolchain (see `.nvmrc`) and run the tests in `tests/js` with 100% line, branch, and function
-coverage thresholds. They cover the runtime, the extension registry, the encoded store, and the Cropper.js extension;
-the `<file-pond>` element itself is mocked, because jsdom cannot run it. `tests/support/extension-option-keys.json`
-lists the extension option keys the widget derives from its typed properties: PHPUnit checks that the widget emits
-exactly these keys, and Vitest checks that the installed FilePond extensions declare them, so an upstream rename fails a
-test.
+coverage thresholds. They cover the runtime, the extension registry, the encoded store, the Cropper.js extension, and
+the PDF preview; the `<file-pond>` element itself is mocked, because jsdom cannot run it.
+`tests/support/extension-option-keys.json` lists the extension option keys the widget derives from its typed properties:
+PHPUnit checks that the widget emits exactly these keys, and Vitest checks that the installed FilePond extensions
+declare them, so an upstream rename fails a test.
 
 ```bash
 npm ci
@@ -171,15 +171,15 @@ The Stryker Vitest runner supports Vitest 5's
 
 ## Built assets
 
-`npm run build` bundles FilePond 5, the extensions the runtime uses, Cropper.js, and `src/asset/widget` and
-`src/asset/cropper` into `src/asset/dist` (readable and minified script and stylesheet, plus the FilePond worker scripts
-and `THIRD-PARTY-NOTICES.txt` with the license texts of every bundled npm package, read from `node_modules`), and writes
-every upstream FilePond locale as a PHP file to `src/i18n/locale`. A bundled package without a license file fails the
-build. It never writes the package-maintained `hy-am.php` and `ru-ru.php`, which must keep the keys, structure and
-placeholders of `en-gb.php` (checked by `FilePondLocaleTest`). Run the build after editing the JavaScript or CSS
-sources, or after updating the `filepond` or `cropperjs` packages, and commit the output. The build is deterministic;
-the `assets` workflow runs the JavaScript tests, JavaScript mutation testing, and the build, and fails when the
-committed files differ from a fresh build.
+`npm run build` bundles FilePond 5, the extensions the runtime uses, Cropper.js, and `src/asset/widget`,
+`src/asset/cropper` and `src/asset/pdf` into `src/asset/dist` (readable and minified script and stylesheet, plus the
+FilePond worker scripts and `THIRD-PARTY-NOTICES.txt` with the license texts of every bundled npm package, read from
+`node_modules`), and writes every upstream FilePond locale as a PHP file to `src/i18n/locale`. A bundled package without
+a license file fails the build. It never writes the package-maintained `hy-am.php` and `ru-ru.php`, which must keep the
+keys, structure and placeholders of `en-gb.php` (checked by `FilePondLocaleTest`). Run the build after editing the
+JavaScript or CSS sources, or after updating the `filepond` or `cropperjs` packages, and commit the output. The build is
+deterministic; the `assets` workflow runs the JavaScript tests, JavaScript mutation testing, and the build, and fails
+when the committed files differ from a fresh build.
 
 ```bash
 npm run build
@@ -192,9 +192,12 @@ files through the file input, the browse button and dropping, edits a crop, and 
 encoded mode. It also renders a Yii `ActiveForm` with an encoded widget and AJAX validation, using jQuery from the
 `jquery` development dependency and Yii's `yii.activeForm.js` from the installed Yii; set `YII_ASSETS` to another
 directory with `yii.js`, `yii.activeForm.js` and `yii.validation.js`, such as a Yii 2.0 `vendor/yiisoft/yii2/assets`, to
-test those files. A page rendered by the widget is also submitted with JavaScript disabled. Responses are read through
-Playwright routes, so a navigation after a submission cannot discard them. Run it locally after `npm run build`; CI does
-not run it.
+test those files. A page rendered by the widget is also submitted with JavaScript disabled. Another page renders
+`pdfPreview` widgets in multipart and encoded mode: the tests add generated PDF files, check that Chromium's viewer
+shows them and the seeded document, that removal, replacement, reset, `destroy()` and removal from the page revoke the
+object URLs, the tab order, and the plain entry without an inline viewer and under a policy that refuses `blob:` frames.
+Responses are read through Playwright routes, so a navigation after a submission cannot discard them. Run it locally
+after `npm run build`; CI does not run it.
 
 ```bash
 npm run test:browser

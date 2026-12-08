@@ -50,7 +50,8 @@ another FilePond wrapper or copy a full API catalogue into the task.
 bundle in `src/asset/dist` (FilePond 5, its extensions, Cropper.js, and the runtime). Do not add Foxy, npm packages, or
 an `@npm` alias for this package. FilePond 5 needs a current browser (about Chrome 110, Firefox 115, Safari 16.4). Under
 a Content Security Policy it needs `worker-src blob:`, or `workersUrl` pointing at the published `workers` directory,
-and `img-src blob:` for previews and the crop editor. Keep npm only for FilePond package development.
+`img-src blob:` for previews and the crop editor, and, with `pdfPreview`, `frame-src blob:` plus the origin of seeded
+`pdf` URLs. Keep npm only for FilePond package development.
 
 ## Choose the widget and its options
 
@@ -72,9 +73,14 @@ and `img-src blob:` for previews and the crop editor. Keep npm only for FilePond
   does not translate FilePond texts; set app-wide overrides with
   `Yii::$container->set(FilePond::class, ['locale' => [...]])`. Style through CSS custom properties and `::part()` on
   `<file-pond>`, not FilePond 4 `.filepond--*` classes.
-- `entries` seeds stored files as `{name, size, type, poster, value}`. A relative `poster` URL is made absolute; a URL
-  with a scheme, including a `data:` URI, is used as given. `value` is posted as a plain string while the entry stays in
-  the list. In single-file mode a file the user chooses or drops replaces the kept entry; a form reset restores it.
+- `entries` seeds stored files as `{name, size, type, poster, pdf, value}`. A relative `poster` or `pdf` URL is made
+  absolute; a URL with a scheme, including a `data:` URI, is used as given. `value` is posted as a plain string while
+  the entry stays in the list. In single-file mode a file the user chooses or drops replaces the kept entry; a form
+  reset restores it.
+- `pdfPreview` shows `application/pdf` entries in the browser's built-in PDF viewer, `pdfPreviewHeight` CSS pixels tall
+  (default `320`): a chosen file from a `blob:` URL of the local file, a seeded entry from its `pdf` URL, which must be
+  `http:` or `https:` and served inline with `Content-Type: application/pdf` from an authorized action the page may
+  frame.
 
 ## Receive, validate, and save
 
@@ -130,9 +136,13 @@ These look like bugs and are package contracts; do not "fix" them in package or 
   outside the image is clamped to at least one edge pixel; a clamped rectangle whose crop carries an `aspectRatio` is
   reduced to the largest centered rectangle with that ratio, while a rectangle inside the image is used as posted.
   Formats other than GIF, JPEG, PNG and WebP are re-encoded as PNG with a `.png` name.
-- Crop editor labels and the `EncodedFileValidator` message use the `yii.filepond` category. The package `Bootstrap`
-  registers it through Composer `extra.bootstrap` unless the application already configures it; an application that does
-  not load `@vendor/yiisoft/extensions.php` must register the category, or the widget and `EncodedFileValidator` throw.
+- A file named `.pdf` whose browser-reported type is not `application/pdf` gets no PDF preview, and a browser whose
+  `navigator.pdfViewerEnabled` is not `true` (mobile browsers, a viewer turned off) or a policy that refuses `blob:`
+  frames leaves every chosen PDF as a plain entry. The preview frame is not sandboxed and not in the tab order.
+- Crop editor labels, the PDF preview label and the `EncodedFileValidator` message use the `yii.filepond` category. The
+  package `Bootstrap` registers it through Composer `extra.bootstrap` unless the application already configures it; an
+  application that does not load `@vendor/yiisoft/extensions.php` must register the category, or the widget and
+  `EncodedFileValidator` throw.
 
 `asset\FilePondAsset`, `i18n\FilePondLocale` and `exception\Message` support the widget and helpers; read their PHPDoc
 only when overriding the bundle (`minified`), resolving or loading the bundled locale (`FilePondLocale::resolve()`,
@@ -141,8 +151,8 @@ only when overriding the bundle (`minified`), resolving or loading the bundled l
 
 ## Verify the requested behavior
 
-Check the rendered `yii2FilePond.create()` configuration (its `extensions` and `cropper`), not just the preview. Verify
-an empty/invalid submission writes nothing and a valid request reaches the expected storage path. For crop changes,
-inspect saved image dimensions with and without a crop, in the submission mode the form uses. Run the application's
-applicable checks and report skipped checks or missing dependencies. Preserve the project's access rules and CSRF
-handling while integrating the form.
+Check the rendered `yii2FilePond.create()` configuration (its `extensions`, `cropper` and `pdfPreview`), not just the
+preview. Verify an empty/invalid submission writes nothing and a valid request reaches the expected storage path. For
+crop changes, inspect saved image dimensions with and without a crop, in the submission mode the form uses. Run the
+application's applicable checks and report skipped checks or missing dependencies. Preserve the project's access rules
+and CSRF handling while integrating the form.

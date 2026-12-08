@@ -121,8 +121,31 @@ async function load() {
   const runtime = await import('../../src/asset/widget/filepond-widget.js');
   const { defineFilePond } = await import('filepond');
   const { CropperTransform } = await import('../../src/asset/cropper/filepond-cropper.js');
+  const { PdfPreview } = await import('../../src/asset/pdf/filepond-pdf-preview.js');
 
-  return { CropperTransform, defineFilePond, runtime };
+  return { CropperTransform, PdfPreview, defineFilePond, runtime };
+}
+
+/**
+ * Returns the PDF view node of a template, or `undefined` when the template has none.
+ */
+function pdfView(template) {
+  return withNodeTree(template).find('entry-pdf-preview').unwrap();
+}
+
+/**
+ * Returns the attributes the PDF view of a template renders for a seeded PDF entry, in a browser with a PDF viewer.
+ */
+function pdfViewAttributes(template) {
+  Object.defineProperty(navigator, 'pdfViewerEnabled', { configurable: true, value: true });
+
+  try {
+    return pdfView(template).attrs({
+      entry: { type: 'application/pdf', extensionState: { PdfPreview: { src: 'https://example.test/a.pdf' } } },
+    });
+  } finally {
+    delete navigator.pdfViewerEnabled;
+  }
 }
 
 function nodeExists(template, key) {
@@ -273,6 +296,31 @@ describe('filepond-widget', () => {
       ]);
     });
 
+    test('adds the PDF preview after the cropper and before the encoded store', async () => {
+      const { CropperTransform, PdfPreview, runtime } = await load();
+      const pdfPreview = { height: 480, labels: { title: 'Vista previa' } };
+
+      const element = runtime.create('gallery', { cropper: { inputId: null }, encoded: true, pdfPreview });
+      const [, preview, [store]] = configuredExtensions(element);
+
+      expect(configuredExtensions(element)[0]).toEqual([CropperTransform, {}]);
+      expect(preview, 'The preview extension takes no options.').toBe(PdfPreview);
+      expect(store).toBe(DataURLStore);
+      expect(
+        pdfViewAttributes(element.EntryListView.template),
+        'The template shows PDF entries with the configured height and title.',
+      ).toMatchObject({ height: '480', title: 'Vista previa' });
+    });
+
+    test.each([null, undefined, false])('adds no PDF preview for %s', async (pdfPreview) => {
+      const { runtime } = await load();
+
+      const element = runtime.create('avatar', { pdfPreview });
+
+      expect(configuredExtensions(element)).toEqual([]);
+      expect(pdfView(element.EntryListView.template)).toBeUndefined();
+    });
+
     test('syncs the crop field in multipart mode', async () => {
       const { CropperTransform, runtime } = await load();
 
@@ -400,6 +448,36 @@ describe('filepond-widget', () => {
           type: 'image/jpeg',
         },
         { name: 'b.pdf', size: 4, state: { value: 'b.pdf' }, type: 'application/pdf' },
+      ]);
+    });
+
+    test('keeps an http or https PDF URL of a seeded entry for the PDF view', async () => {
+      const { runtime } = await load();
+      const poster = 'https://example.test/thumbnails/c.png';
+
+      const element = runtime.create('gallery', {
+        entries: [
+          { name: 'a.pdf', type: 'application/pdf', pdf: 'https://example.test/a.pdf', value: 'a.pdf' },
+          { name: 'b.pdf', type: 'application/pdf', pdf: 'javascript:alert(1)', value: 'b.pdf' },
+          { name: 'c.pdf', type: 'application/pdf', poster, pdf: 'http://example.test/c.pdf', value: 'c.pdf' },
+        ],
+        pdfPreview: {},
+      });
+
+      expect(element.entries).toEqual([
+        {
+          extensionState: { PdfPreview: { src: 'https://example.test/a.pdf' } },
+          name: 'a.pdf',
+          state: { value: 'a.pdf' },
+          type: 'application/pdf',
+        },
+        { name: 'b.pdf', state: { value: 'b.pdf' }, type: 'application/pdf' },
+        {
+          extensionState: { EntryListView: { poster }, PdfPreview: { src: 'http://example.test/c.pdf' } },
+          name: 'c.pdf',
+          state: { value: 'c.pdf' },
+          type: 'application/pdf',
+        },
       ]);
     });
 
@@ -1444,6 +1522,17 @@ describe('filepond-widget', () => {
 
       expect(serialized).toContain('"button-media-edit"');
       expect(serialized).not.toContain('button-media-reset');
+    });
+
+    test('adds the PDF view only with PDF preview options', async () => {
+      const { runtime } = await load();
+
+      expect(pdfView(runtime.createTemplate(false)), 'No view by default.').toBeUndefined();
+      expect(pdfView(runtime.createTemplate(true, null)), 'No view for `null`.').toBeUndefined();
+      expect(pdfViewAttributes(runtime.createTemplate(true, { height: 200 }))).toMatchObject({
+        height: '200',
+        title: 'PDF preview',
+      });
     });
 
     test('creates a new template for each element', async () => {
