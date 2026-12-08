@@ -53,6 +53,7 @@ JavaScript. Set the file name, multiple selection, and required state with `name
 | `minFileSize`       | `int\|string\|null`          | `null`  | `FileSizeValidator` `minSize`                            |
 | `multiple`          | `bool`                       | `false` | `multiple` attribute; the input name receives `[]`       |
 | `noAttribution`     | `bool`                       | `false` | Hides the FilePond attribution link                      |
+| `paste`             | `bool`                       | `true`  | `ClipboardSource` for the widget that has the focus      |
 | `pdfPreview`        | `bool`                       | `false` | Package `PdfPreview` extension (browser PDF viewer)      |
 | `pdfPreviewHeight`  | `int`                        | `320`   | PDF preview height in CSS pixels                         |
 | `rename`            | `array<string, mixed>\|null` | `null`  | `FileNameTransform` options                              |
@@ -134,6 +135,11 @@ the stored orientation and restores the rectangle and its preset; reset clears t
 flips. With a fixed preset, a selection that extends past the image, for example after zooming out, yields the largest
 rectangle with the preset ratio inside the image, centered on the overlap. The preview in the list keeps showing the
 posted file, without the crop, the rotation, or the flips.
+
+However the editor closes, with apply, cancel, reset, or Escape, the focus returns to the edit button that opened it, or
+to the widget when the button is gone or still disabled, so a keyboard user keeps their place and a paste goes to the
+widget. The focus ring shows only after a keyboard action, the page does not scroll, and the focus does not move when
+the widget left the page while the editor was open or when a script already moved it elsewhere.
 
 - In multipart mode the widget renders a hidden input whose value is a JSON array of `{name, size, crop}` objects, one
   per posted file in list order, which is the upload order, with the name and size of the posted file and `crop` set to
@@ -245,6 +251,38 @@ entry's remove button to the next control. The frame has the part name `entry-pd
 frame shows FilePond's media background (`--media-background-color`), as the image preview does; the viewer draws its
 own colors in light and dark mode.
 
+## Pasting files
+
+With `paste`, which is `true` by default, the user can paste files from the clipboard, such as a screenshot or an image
+copied in a browser or an image editor. The user gives the widget the keyboard focus, by clicking its drop area or its
+label, or by moving to its browse button or an entry button with Tab, and presses Ctrl+V (Cmd+V on macOS). Clicking the
+drop area opens no file dialog; only the browse button does.
+
+- Only the widget that has the focus receives the files. The browser reports the focus on any part of the widget, inside
+  its shadow DOM, as the focus on the `<file-pond>` element, and the widget checks that element. A paste while another
+  control has the focus, such as text pasted into a field or an editable element, or while nothing has the focus, is
+  left to the page: the widget neither handles nor cancels it. So is a paste without files, such as plain text, while
+  the widget has the focus.
+- A pasted file follows the rules of a chosen file: validation, `imageTransform`, the crop editor, the PDF preview, and
+  both submission modes. In single-file mode it replaces the entry, seeded or new, and of several pasted files only the
+  first is kept. A `multiple` widget adds the files at the end of the list. `maxFiles` does not stop them: as for chosen
+  files, the files are added and the list fails the count validation. Only the `max-files` attribute of the
+  `<file-pond>` element, which the widget does not set, limits what is added; with it, the files that fit are kept and a
+  paste into a full list is left to the page.
+- A disabled widget, through `options['disabled']` or a disabled `<fieldset>`, ignores paste, even when it has the
+  focus.
+- While the crop editor is open, the focus is in its dialog, so a paste is left to the page. When the editor closes, the
+  focus returns to the widget, so the next paste goes to it without a click.
+- A file is added as the browser names it; Chromium names a pasted image `image.png`. A file without a name, which PHP
+  would leave out of a multipart request, is named after its type, such as `image.png`. When the clipboard also holds
+  text, such as the HTML a browser copies with an image, only the files are added.
+- The widget cancels the paste it handles and stops its propagation, so `paste` listeners on `document` and `window`
+  that listen in the bubbling phase do not receive it.
+
+Set `paste` to `false` to turn pasting off; the widget then installs no `paste` listener. The drop label does not
+mention pasting, because the FilePond 5 locales have no text for it; override `descriptionBrowseDrop` to mention it, for
+example `'Drop or paste files here, or [browse]'`.
+
 ## Seeded entries
 
 `entries` lists files shown when the widget loads, for example the stored avatar on an update form:
@@ -274,8 +312,9 @@ Kept files therefore arrive as plain strings in `$_POST` next to the new uploads
 (encoded). Treat them as untrusted: compare each with the identifiers of the record the user is authorized to edit, and
 never use one as a path. See [update forms](uploads.md#update-forms-and-kept-files).
 
-In single-file mode a file the user chooses or drops replaces the entry in the list, seeded or new, as in FilePond 4,
-together with its crop; the replaced kept value is no longer posted. A `multiple` widget keeps FilePond 5's behavior.
+In single-file mode a file the user chooses, drops, or pastes replaces the entry in the list, seeded or new, as in
+FilePond 4, together with its crop; the replaced kept value is no longer posted. A `multiple` widget keeps FilePond 5's
+behavior.
 
 Resetting the form, with a reset button or `form.reset()`, lists the seeded entries again and removes new files and
 their crops, so the kept values post as on load. The entries return in a task queued after the reset, not before

@@ -7,11 +7,17 @@
  * saves for every cropped file of a multipart crop field or an encoded field (type, size and the color at the center of
  * each quarter) and, for every upload, the MIME type detected from its content and whether its extension matches that
  * type, as Yii's `file` validator checks.
- * The tests add files by the file input, the browse button and dropping, edit crops, reset forms and submit in
- * multipart and encoded mode. Responses to form submissions are read through Playwright routes before the page
- * receives them, because the navigation that follows a submission discards the response body. Run with
- * `npm run test:browser` after `npm run build`. The Chromium binary is `CHROMIUM_PATH`, the Playwright browser when
- * installed, or `/usr/bin/chromium`.
+ * The tests add files by the file input, the browse button, dropping and pasting, edit crops, reset forms and submit
+ * in multipart and encoded mode. Pastes are `ClipboardEvent`s with a `DataTransfer` dispatched at the focused element,
+ * as the browser dispatches them, and, where the browser's own handling matters, Ctrl+V with the clipboard written
+ * through the Clipboard API. Responses to form submissions are read through Playwright routes before the page receives
+ * them, because the navigation that follows a submission discards the response body. Run with `npm run test:browser`
+ * after `npm run build`. The Chromium binary is `CHROMIUM_PATH`, the Playwright browser when installed, or
+ * `/usr/bin/chromium`.
+ *
+ * The router also answers `/store` like the upload guide: it pairs the uploads of every multipart crop field with their
+ * crops, crops them with `ImageCropper`, saves them with `FileSaver` into the workspace and returns the client name, the
+ * saved file name, the detected type and the size of each saved image.
  *
  * The router renders `/native`: three widgets in multipart mode, one inside a form, one inside it with
  * `'options' => ['disabled' => true]` and one outside it with `'options' => ['form' => 'native']`, opened with and
@@ -270,6 +276,45 @@ if ($path === '/active-form') {
     $view->endBody();
     echo '</body></html>';
     $view->endPage();
+
+    return true;
+}
+
+if ($path === '/store') {
+    require $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
+    require $_SERVER['DOCUMENT_ROOT'] . '/vendor/yiisoft/yii2/Yii.php';
+
+    // The upload flow of the guides: pair the uploads of each multipart crop field with their crops, crop, then save.
+    $saver = new yii2\\extensions\\filepond\\file\\FileSaver(__DIR__ . '/uploads');
+    $cropper = new yii2\\extensions\\filepond\\file\\ImageCropper(4_000_000, 4000, 8_000_000);
+    $stored = [];
+
+    foreach ($_POST['Upload'] ?? [] as $key => $value) {
+        if (!is_string($value) || !str_ends_with($key, '_crop')) {
+            continue;
+        }
+
+        $files = yii2\\extensions\\filepond\\file\\EncodedFile::fromUploadedFiles(
+            yii\\web\\UploadedFile::getInstancesByName('Upload[' . substr($key, 0, -5) . ']'),
+            $value,
+        );
+
+        foreach ($files as $file) {
+            $saved = $saver->save($cropper->crop($file));
+            [$width, $height] = getimagesize($saved);
+
+            $stored[] = [
+                'client' => $file->name,
+                'file' => basename($saved),
+                'type' => yii\\helpers\\FileHelper::getMimeType($saved, null, false),
+                'width' => $width,
+                'height' => $height,
+            ];
+        }
+    }
+
+    header('Content-Type: application/json');
+    echo json_encode(['stored' => $stored]);
 
     return true;
 }
@@ -863,6 +908,168 @@ async function submit(formId) {
   return (await next()).json;
 }
 
+/**
+ * Submits a form to `/store`, which crops and saves its multipart uploads, and returns the saved files.
+ */
+async function store(formId) {
+  const { next } = await capturePost('**/store');
+
+  await page.evaluate((target) => {
+    const form = document.getElementById(target);
+
+    form.action = '/store';
+    form.requestSubmit();
+  }, formId);
+
+  return (await next()).json.stored;
+}
+
+/**
+ * Focuses a widget as a user does before pasting: a click on its drop area, near its top left corner and away from the
+ * browse button. Resolves once the document reports the widget as its focused element.
+ */
+async function focusWidget(id) {
+  const point = await page.evaluate((target) => {
+    const element = document.getElementById(target);
+
+    element.scrollIntoView({ block: 'start' });
+
+    const { left, top } = element.getBoundingClientRect();
+
+    return { x: left + 6, y: top + 6 };
+  }, id);
+
+  await page.mouse.click(point.x, point.y);
+  await page.waitForFunction((target) => document.activeElement === document.getElementById(target), id);
+}
+
+/**
+ * Opens the crop editor of the first entry of a widget as a user does: a click on its edit button with the mouse, or the
+ * button focused and Enter with the keyboard. Both give the button the focus, which the editor returns when it closes.
+ */
+async function openEditorFrom(id, how) {
+  const entry = page.locator(`file-pond#${id} [part~="entry-list-item"]`).first();
+  const button = entry.locator('[part~="media-button-edit"]');
+
+  await entry.scrollIntoViewIfNeeded();
+
+  if (how === 'mouse') {
+    await button.click();
+  } else {
+    await button.focus();
+    await page.keyboard.press('Enter');
+  }
+
+  await page.locator('dialog.yii2-filepond-cropper[open]').waitFor();
+  await page.waitForFunction(() => {
+    const image = document.querySelector('dialog.yii2-filepond-cropper cropper-image')?.$image;
+
+    return image?.complete === true && image.naturalWidth > 0;
+  });
+}
+
+/**
+ * Waits until the widget has the focus after the crop editor closed and returns whether its focused part is the edit
+ * button and whether the button shows a focus ring (`:focus-visible`).
+ */
+async function returnedFocus(id) {
+  await page.waitForFunction((target) => document.activeElement === document.getElementById(target), id);
+
+  return page.evaluate(() => {
+    let element = document.activeElement;
+
+    while (element.shadowRoot?.activeElement) {
+      element = element.shadowRoot.activeElement;
+    }
+
+    return {
+      editButton: element.matches('[part~="media-button-edit"]'),
+      ring: element.matches(':focus-visible'),
+    };
+  });
+}
+
+/**
+ * Dispatches a `paste` event at the focused element, inside shadow roots included, as the browser does, carrying the
+ * given files and, when `text` is set, a `text/plain` item. Returns whether a listener cancelled the event.
+ */
+async function paste(files, text = null) {
+  const specs = files.map(({ buffer, mimeType, name }) => ({ base64: buffer.toString('base64'), mimeType, name }));
+
+  return page.evaluate(([payloads, plain]) => {
+    const transfer = new DataTransfer();
+    let target = document.activeElement ?? document.body;
+
+    if (plain !== null) {
+      transfer.setData('text/plain', plain);
+    }
+
+    payloads.forEach(({ base64, mimeType, name }) => {
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+
+      transfer.items.add(new File([bytes], name, { type: mimeType }));
+    });
+
+    while (target.shadowRoot?.activeElement) {
+      target = target.shadowRoot.activeElement;
+    }
+
+    const event = new ClipboardEvent(
+      'paste',
+      { bubbles: true, cancelable: true, composed: true, clipboardData: transfer },
+    );
+
+    target.dispatchEvent(event);
+
+    return event.defaultPrevented;
+  }, [specs, text]);
+}
+
+/**
+ * Returns the number of entries of each widget of the fixture, keyed by id.
+ */
+async function entryCounts() {
+  return page.evaluate(() => Object.fromEntries(
+    [...document.querySelectorAll('file-pond')].map((element) => [element.id, element.currentEntries.length]),
+  ));
+}
+
+/**
+ * Reloads the fixture with the `paste` listeners on the document element counted: `window.pasteListeners` holds the
+ * number of listeners added and not removed.
+ */
+async function countPasteListeners() {
+  await page.addInitScript(() => {
+    const listeners = new Set();
+    const { addEventListener, removeEventListener } = EventTarget.prototype;
+
+    EventTarget.prototype.addEventListener = function add(type, listener, options) {
+      if (this === document.documentElement && type === 'paste') {
+        listeners.add(listener);
+      }
+
+      return addEventListener.call(this, type, listener, options);
+    };
+    EventTarget.prototype.removeEventListener = function remove(type, listener, options) {
+      if (this === document.documentElement && type === 'paste') {
+        listeners.delete(listener);
+      }
+
+      return removeEventListener.call(this, type, listener, options);
+    };
+    Object.defineProperty(window, 'pasteListeners', { get: () => listeners.size });
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.ready === true);
+}
+
+/**
+ * Lets the page read and write the system clipboard through the Clipboard API, for Ctrl+V with real clipboard content.
+ */
+async function allowClipboard() {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseUrl });
+}
+
 describe('yii2-filepond bundle', () => {
   before(async () => {
     await startServer();
@@ -885,7 +1092,9 @@ describe('yii2-filepond bundle', () => {
     page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('console', (message) => {
-      if (message.type() === 'error') {
+      // Chromium's built-in PDF viewer reports its own `chrome://` resources as failed when a test removes a preview
+      // frame while the viewer still loads them; those messages do not come from the page.
+      if (message.type() === 'error' && !message.location().url.startsWith('chrome://')) {
         errors.push(`${message.text()} ${message.location().url}`);
       }
     });
@@ -2257,6 +2466,356 @@ describe('yii2-filepond bundle', () => {
       () => document.getElementById('upload-photos').shadowRoot.querySelector('[data-browse]')?.disabled === true,
     );
 
+    assert.deepEqual(errors, []);
+  });
+
+  test('adds a pasted file only to the widget that has the focus', async () => {
+    const before = await entryCounts();
+
+    await focusWidget('upload-photos');
+
+    assert.equal(await paste([await createImage('photo.png', 40, 30)]), true, 'The focused widget cancels the paste.');
+
+    await waitForEntryNames('upload-photos', ['photo.png']);
+    await waitForPostedFileNames('gallery', 'Upload[photos][]', ['photo.png']);
+    await focusWidget('upload-documents');
+
+    assert.equal(await paste([await createImage('scan.png', 30, 30)]), true);
+
+    await waitForEntryNames('upload-documents', ['scan.png']);
+
+    const description = await page.evaluate(
+      () => document.getElementById('upload-photos').shadowRoot.querySelector('file-pond-source-description')
+        .textContent,
+    );
+
+    assert.deepEqual(
+      await entryCounts(),
+      { ...before, 'upload-photos': 1, 'upload-documents': 1 },
+      'Every other widget keeps its entries.',
+    );
+    assert.equal(description, 'Drop files here, or browse', 'The description keeps the locale text.');
+    assert.deepEqual(errors, []);
+  });
+
+  test('leaves a paste alone while a text field, an editable element or nothing has the focus', async () => {
+    const before = await entryCounts();
+    const image = await createImage('photo.png', 20, 20);
+
+    await page.focus('#note');
+
+    assert.equal(await paste([image]), false, 'A paste in a text field is not cancelled.');
+
+    await page.focus('#editor');
+
+    assert.equal(await paste([image]), false, 'A paste in an editable element is not cancelled.');
+
+    await page.evaluate(() => document.activeElement.blur());
+
+    assert.equal(await paste([image]), false, 'A paste without a focused element is not cancelled.');
+
+    await allowClipboard();
+    await page.evaluate(() => navigator.clipboard.writeText('Pasted text'));
+    await page.focus('#note');
+    await page.keyboard.press('Control+V');
+    await page.waitForFunction(() => document.getElementById('note').value === 'Pasted text');
+
+    assert.deepEqual(await entryCounts(), before, 'No widget receives a file.');
+    assert.deepEqual(errors, []);
+  });
+
+  test('leaves a paste without files alone while the widget has the focus', async () => {
+    await focusWidget('upload-photos');
+
+    assert.equal(await paste([], 'Pasted text'), false);
+
+    await new Promise((wait) => setTimeout(wait, 100));
+
+    assert.deepEqual(await entryNames('upload-photos'), []);
+    assert.deepEqual(errors, []);
+  });
+
+  test('replaces the seeded entry of a single-file widget with the first pasted file', async () => {
+    await waitForEntries('upload-avatar', 1);
+    await focusWidget('upload-avatar');
+
+    const first = await createImage('first.png', 60, 40);
+
+    assert.equal(await paste([first, await createImage('second.png', 40, 40)]), true);
+
+    await waitForEntryNames('upload-avatar', ['first.png']);
+    await waitForValid('upload-avatar');
+    await waitForPostedFileNames('update', 'Upload[avatar]', ['first.png']);
+
+    const echo = await submit('update');
+
+    assert.deepEqual(echo.post.Upload, { avatar_crop: '' }, 'The kept value is no longer posted.');
+    assert.deepEqual(echo.files.Upload.name, { avatar: 'first.png' });
+    assert.deepEqual(echo.files.Upload.tmp_name, { avatar: first.buffer.length });
+    assert.deepEqual(errors, []);
+  });
+
+  test('fills a list that accepts several files up to maxFiles and then blocks the paste', async () => {
+    await page.evaluate(() => {
+      document.getElementById('upload-photos').maxFiles = 3;
+    });
+    await addFiles('upload-photos', [await createImage('a.png', 20, 20), await createImage('b.png', 30, 20)]);
+    await waitForEntries('upload-photos', 2);
+    await focusWidget('upload-photos');
+
+    assert.equal(await paste([await createImage('c.png', 20, 30), await createImage('d.png', 30, 30)]), true);
+
+    await waitForEntries('upload-photos', 3);
+    await page.waitForFunction(
+      () => document.getElementById('upload-photos').shadowRoot.querySelector('[data-browse]')?.disabled === true,
+    );
+
+    assert.deepEqual(await entryNames('upload-photos'), ['a.png', 'b.png', 'c.png'], 'Files past maxFiles are out.');
+    assert.equal(await paste([await createImage('e.png', 20, 20)]), false, 'A full list leaves the paste alone.');
+    assert.deepEqual(await entryNames('upload-photos'), ['a.png', 'b.png', 'c.png']);
+    assert.deepEqual(errors, []);
+  });
+
+  test('pastes several files into an encoded widget and posts their payloads after the kept value', async () => {
+    await waitForEntries('upload-files', 1);
+    await focusWidget('upload-files');
+
+    const note = { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('pasted\n') };
+
+    assert.equal(await paste([await createImage('photo.png', 20, 20), note]), true);
+
+    await waitForEntryNames('upload-files', ['existing.png', 'photo.png', 'note.txt']);
+    await waitForValid('upload-files');
+    await waitForPostedFiles('encoded', 'Upload[files][]', 3);
+
+    const [kept, ...payloads] = (await submit('encoded')).post.Upload.files;
+
+    assert.equal(kept, 'uploads/existing.png');
+    assert.deepEqual(
+      payloads.map((value) => JSON.parse(value)).map(({ name, type, data }) => [name, type, data.length > 0]),
+      [
+        ['photo.png', 'image/png', true],
+        ['note.txt', 'text/plain', true],
+      ],
+    );
+    assert.equal(Buffer.from(JSON.parse(payloads[1]).data, 'base64').toString(), 'pasted\n');
+    assert.deepEqual(errors, []);
+  });
+
+  test('ignores a paste while the focused widget is disabled by its attribute or its fieldset', async () => {
+    const image = await createImage('photo.png', 20, 20);
+
+    await page.evaluate(() => document.getElementById('upload-photos').setAttribute('disabled', ''));
+    await focusWidget('upload-photos');
+
+    assert.equal(await paste([image]), false, 'The disabled attribute blocks the paste.');
+
+    await page.evaluate(() => {
+      const element = document.getElementById('upload-photos');
+      const fieldset = document.createElement('fieldset');
+
+      element.removeAttribute('disabled');
+      element.before(fieldset);
+      fieldset.append(element);
+      fieldset.disabled = true;
+    });
+    await focusWidget('upload-photos');
+
+    assert.equal(await paste([image]), false, 'A disabled fieldset blocks the paste.');
+    assert.deepEqual(await entryNames('upload-photos'), []);
+
+    await page.evaluate(() => {
+      document.getElementById('upload-photos').closest('fieldset').disabled = false;
+    });
+    await focusWidget('upload-photos');
+
+    assert.equal(await paste([image]), true, 'The enabled widget takes the paste again.');
+
+    await waitForEntryNames('upload-photos', ['photo.png']);
+
+    assert.deepEqual(errors, []);
+  });
+
+  test('leaves a paste alone while the crop editor is open and takes one after Apply without a click', async () => {
+    await addFiles('upload-file', [await createImage('photo.png', 300, 200)]);
+    await waitForValid('upload-file');
+    await openEditorFrom('upload-file', 'mouse');
+
+    assert.equal(await paste([await createImage('other.png', 20, 20)]), false, 'The dialog has the focus.');
+
+    await applyCrop();
+    await page.waitForFunction(() => document.getElementById('upload-file-crop').value !== '');
+
+    assert.deepEqual(await returnedFocus('upload-file'), { editButton: true, ring: false });
+    assert.deepEqual(await entryNames('upload-file'), ['photo.png']);
+    assert.equal(await paste([await createImage('pasted.png', 40, 40)]), true, 'The widget takes the paste.');
+
+    await waitForEntryNames('upload-file', ['pasted.png']);
+    await page.waitForFunction(() => document.getElementById('upload-file-crop').value === '');
+
+    assert.deepEqual(errors, []);
+  });
+
+  for (const [label, how] of [['Cancel', 'mouse'], ['Escape', 'keyboard']]) {
+    test(`returns the focus to the edit button after ${label} and takes a paste without a click`, async () => {
+      await addFiles('upload-photos', [await createImage('photo.png', 300, 200)]);
+      await waitForValid('upload-photos');
+      await openEditorFrom('upload-photos', how);
+
+      if (how === 'mouse') {
+        await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__button').first().click();
+      } else {
+        await page.keyboard.press('Escape');
+      }
+
+      await page.locator('dialog.yii2-filepond-cropper').waitFor({ state: 'detached' });
+
+      assert.deepEqual(
+        await returnedFocus('upload-photos'),
+        { editButton: true, ring: how === 'keyboard' },
+        'Only a keyboard user sees the focus ring.',
+      );
+      assert.equal(await paste([await createImage('pasted.png', 40, 40)]), true);
+
+      await waitForEntryNames('upload-photos', ['photo.png', 'pasted.png']);
+
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  test('moves no focus when the widget is destroyed while the crop editor is open', async () => {
+    await addFiles('upload-file', [await createImage('photo.png', 300, 200)]);
+    await waitForValid('upload-file');
+    await openEditorFrom('upload-file', 'mouse');
+    await page.evaluate(() => window.yii2FilePond.destroy('upload-file'));
+    await page.locator('dialog.yii2-filepond-cropper').waitFor({ state: 'detached' });
+    await new Promise((wait) => setTimeout(wait, 100));
+
+    const focus = await page.evaluate(() => ({
+      body: document.activeElement === document.body,
+      input: document.getElementById('upload-file').localName,
+    }));
+
+    assert.deepEqual(focus, { body: true, input: 'input' }, 'The restored input does not take the focus.');
+    assert.deepEqual(errors, []);
+  });
+
+  test('installs no paste listener and leaves the paste alone with paste turned off', async () => {
+    await countPasteListeners();
+
+    const listeners = await page.evaluate(() => window.pasteListeners);
+
+    assert.equal(listeners, 6, 'Each created widget listens once.');
+
+    await recreate('upload-photos', { noAttribution: true, paste: false });
+
+    assert.equal(await page.evaluate(() => window.pasteListeners), listeners - 1, 'No listener without paste.');
+
+    await focusWidget('upload-photos');
+
+    assert.equal(await paste([await createImage('photo.png', 20, 20)]), false);
+    assert.deepEqual(await entryNames('upload-photos'), []);
+    assert.deepEqual(errors, []);
+  });
+
+  test('removes the paste listener with the element and never adds a second one', async () => {
+    await countPasteListeners();
+
+    const count = () => page.evaluate(() => window.pasteListeners);
+    const listeners = await count();
+
+    await page.evaluate(() => window.yii2FilePond.destroy('upload-photos'));
+
+    assert.equal(await count(), listeners - 1, 'destroy() removes the listener.');
+
+    await page.evaluate(() => window.yii2FilePond.create('upload-photos', { noAttribution: true }));
+    await page.evaluate(() => window.yii2FilePond.create('upload-photos', { noAttribution: true }));
+
+    assert.equal(await count(), listeners, 'create() again keeps one listener.');
+
+    await page.evaluate(() => {
+      const element = document.getElementById('upload-photos');
+
+      element.parentElement.append(element);
+    });
+
+    assert.equal(await count(), listeners, 'A moved element keeps one listener.');
+
+    await page.evaluate(() => {
+      window.removed = document.getElementById('upload-photos');
+      window.removed.remove();
+    });
+
+    assert.equal(await count(), listeners - 1, 'A removed element, as after a PJAX update, stops listening.');
+
+    await page.evaluate(() => document.getElementById('gallery').prepend(window.removed));
+
+    assert.equal(await count(), listeners, 'The element listens again once it is back.');
+
+    await focusWidget('upload-photos');
+
+    assert.equal(await paste([await createImage('photo.png', 20, 20)]), true);
+
+    await waitForEntryNames('upload-photos', ['photo.png']);
+
+    assert.deepEqual(errors, []);
+  });
+
+  test('crops and saves an image pasted with Ctrl+V from the system clipboard', async () => {
+    const image = await createQuarters('screenshot.png', 300, 200);
+
+    await allowClipboard();
+    await page.evaluate(async (base64) => {
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'image/png': new Blob([bytes], { type: 'image/png' }),
+          'text/html': new Blob(['<img src="screenshot.png" alt="">'], { type: 'text/html' }),
+        }),
+      ]);
+    }, image.buffer.toString('base64'));
+    await focusWidget('upload-file');
+    await page.keyboard.press('Control+V');
+    await waitForEntries('upload-file', 1);
+    await waitForValid('upload-file');
+
+    const [entry] = await page.evaluate(() => document.getElementById('upload-file').currentEntries.map(
+      ({ file, name, origin, type }) => ({ file: file instanceof File, name, origin, type }),
+    ));
+
+    assert.deepEqual(entry, { file: true, name: 'image.png', origin: 'clipboard', type: 'image/png' });
+
+    await openEditor('upload-file');
+    await applyCrop();
+    await page.waitForFunction(() => document.getElementById('upload-file-crop').value !== '');
+    await waitForValid('upload-file');
+
+    const [saved, ...rest] = await store('multipart');
+
+    assert.deepEqual(rest, [], 'One file is saved.');
+    assert.equal(saved.client, 'image.png');
+    assert.equal(saved.file, 'image.png', 'The saved name keeps the extension of the detected type.');
+    assert.equal(saved.type, 'image/png');
+    assert.equal(saved.width, saved.height, 'The 1:1 crop is applied.');
+    assert.ok(saved.width > 0 && saved.width <= 200, `Saved ${saved.width}x${saved.height}.`);
+    assert.deepEqual(errors, []);
+  });
+
+  test('names a pasted file without a name after its type, so PHP receives and saves it', async () => {
+    const image = { ...(await createImage('unused.png', 50, 40)), name: '' };
+
+    await focusWidget('upload-file');
+
+    assert.equal(await paste([image]), true);
+
+    await waitForEntryNames('upload-file', ['image.png']);
+    await waitForValid('upload-file');
+    await waitForPostedFileNames('multipart', 'Upload[file]', ['image.png']);
+
+    const [saved] = await store('multipart');
+
+    assert.deepEqual(saved, { client: 'image.png', file: 'image.png', type: 'image/png', width: 50, height: 40 });
     assert.deepEqual(errors, []);
   });
 

@@ -189,17 +189,21 @@ npm run build
 
 `tests/browser` drives the built minified bundle in headless Chromium: it serves a fixture page with `php -S`, adds
 files through the file input, the browse button and dropping, edits a crop, and submits the form in multipart and
-encoded mode. Crops that rotate and flip an image with four colored quarters, including a JPEG with an EXIF orientation
-and a file re-encoded by `imageTransform`, are checked on the image `ImageCropper` saves: its size and the color of each
-quarter. It also renders a Yii `ActiveForm` with an encoded widget and AJAX validation, using jQuery from the `jquery`
-development dependency and Yii's `yii.activeForm.js` from the installed Yii; set `YII_ASSETS` to another directory with
-`yii.js`, `yii.activeForm.js` and `yii.validation.js`, such as a Yii 2.0 `vendor/yiisoft/yii2/assets`, to test those
-files. A page rendered by the widget is also submitted with JavaScript disabled. Another page renders `pdfPreview`
-widgets in multipart and encoded mode: the tests add generated PDF files, check that Chromium's viewer shows them and
-the seeded document, that removal, replacement, reset, `destroy()` and removal from the page revoke the object URLs, the
-tab order, and the plain entry without an inline viewer and under a policy that refuses `blob:` frames. Responses are
-read through Playwright routes, so a navigation after a submission cannot discard them. Run it locally after
-`npm run build`; CI does not run it.
+encoded mode. Pasting is checked with `ClipboardEvent`s dispatched at the focused element, so that only the focused
+widget takes the files and a paste in a text field or an editable element is not cancelled, and with Ctrl+V from the
+clipboard, whose image the router crops and saves with `ImageCropper` and `FileSaver`; the tests count the `paste`
+listeners through `destroy()`, `create()`, moves and removal, and check that the crop editor returns the focus to the
+edit button after apply, cancel and Escape. Crops that rotate and flip an image with four colored quarters, including a
+JPEG with an EXIF orientation and a file re-encoded by `imageTransform`, are checked on the image `ImageCropper` saves:
+its size and the color of each quarter. It also renders a Yii `ActiveForm` with an encoded widget and AJAX validation,
+using jQuery from the `jquery` development dependency and Yii's `yii.activeForm.js` from the installed Yii; set
+`YII_ASSETS` to another directory with `yii.js`, `yii.activeForm.js` and `yii.validation.js`, such as a Yii 2.0
+`vendor/yiisoft/yii2/assets`, to test those files. A page rendered by the widget is also submitted with JavaScript
+disabled. Another page renders `pdfPreview` widgets in multipart and encoded mode: the tests add generated PDF files,
+check that Chromium's viewer shows them and the seeded document, that removal, replacement, reset, `destroy()` and
+removal from the page revoke the object URLs, the tab order, and the plain entry without an inline viewer and under a
+policy that refuses `blob:` frames. Responses are read through Playwright routes, so a navigation after a submission
+cannot discard them. Run it locally after `npm run build`; CI does not run it.
 
 ```bash
 npm run test:browser

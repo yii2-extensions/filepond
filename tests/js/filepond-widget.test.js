@@ -159,10 +159,19 @@ function nodeExists(template, key) {
 const REPLACING = ['FileInputSource', 'EntryListView', 'SourceDescriptionView', 'SourceListView'];
 
 /**
- * Returns the extensions of an element without the adapted default extensions.
+ * Returns the extensions of an element without the adapted default extensions and the paste source.
  */
 function configuredExtensions(element) {
-  return element.extensions.filter((extension) => !REPLACING.includes(extension.name));
+  return element.extensions.filter(
+    (extension) => !REPLACING.includes(extension.name) && pasteSource([extension]) === undefined,
+  );
+}
+
+/**
+ * Returns the paste source tuple of an extension list, `[ClipboardSource, props]`, or `undefined`.
+ */
+function pasteSource(extensions) {
+  return extensions.find((extension) => Array.isArray(extension) && extension[0].name === 'ClipboardSource');
 }
 
 describe('filepond-widget', () => {
@@ -378,6 +387,56 @@ describe('filepond-widget', () => {
           'view',
         ]);
       }
+    });
+
+    test('adds the paste source after the configured extensions and before the adapted defaults', async () => {
+      const { runtime } = await load();
+      const size = { maxSize: 1024 };
+
+      const { extensions } = runtime.create('gallery', { extensions: { FileSizeValidator: size } });
+      const index = extensions.indexOf(pasteSource(extensions));
+
+      expect(extensions[0], 'Configured extensions come first.').toEqual([FileSizeValidator, size]);
+      expect(index, 'The paste source follows them.').toBe(1);
+      expect(extensions.slice(index + 1).map(({ name }) => name), 'The adapted defaults come last.').toEqual(REPLACING);
+    });
+
+    test('lets the paste source handle a paste only while the element has the focus and is enabled', async () => {
+      const { runtime } = await load();
+      const avatar = runtime.create('avatar');
+      const gallery = runtime.create('gallery');
+      const [, { shouldHandlePaste }] = pasteSource(avatar.extensions);
+
+      expect(shouldHandlePaste(), 'Nothing has the focus.').toBe(false);
+
+      gallery.tabIndex = 0;
+      gallery.focus();
+
+      expect(shouldHandlePaste(), 'Another element has the focus.').toBe(false);
+
+      avatar.tabIndex = 0;
+      avatar.focus();
+
+      expect(shouldHandlePaste(), 'The element has the focus.').toBe(true);
+
+      vi.spyOn(avatar, 'matches').mockImplementation((selector) => selector === ':disabled');
+
+      expect(shouldHandlePaste(), 'The element is disabled.').toBe(false);
+    });
+
+    test.each([undefined, null, true, 'false', 0])('keeps paste on for %j', async (paste) => {
+      const { runtime } = await load();
+
+      expect(pasteSource(runtime.create('avatar', { paste }).extensions)).toBeDefined();
+    });
+
+    test('installs no paste source when paste is `false`', async () => {
+      const { runtime } = await load();
+
+      const { extensions } = runtime.create('avatar', { paste: false });
+
+      expect(pasteSource(extensions)).toBeUndefined();
+      expect(extensions.map(({ name }) => name), 'Only the adapted defaults are installed.').toEqual(REPLACING);
     });
 
     test('accepts only a boolean `true` for encoded mode', async () => {

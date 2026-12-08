@@ -32,6 +32,10 @@ Rename these widget properties:
 - Move FilePond 4 options from `config` to FilePond 5 extension options keyed by extension name in `extensions`, for
   example `fileRenameFunction` to `['FileNameTransform' => ['renameEntry' => ...]]`. Move `label*` options to `locale`
   keys; FilePond 4 option names have no effect.
+- Replace `config['allowPaste']` with the `paste` property, `true` by default. A pasted file now reaches only the widget
+  that has the keyboard focus: the user clicks the widget, or moves to its browse button with Tab, before pressing
+  Ctrl+V. FilePond 4 added it to every widget on the page unless a text field outside FilePond had the focus. The widget
+  cancels the paste it handles, and a disabled widget ignores paste.
 - Rewrite `files` items as `entries` of `{name, size, type, poster, value}`. `poster` replaces `metadata.poster`, and
   `value` replaces the `source` identifier of `type: 'local'` items as the string posted for a kept file.
 - The crop is never applied in the browser. `imageTransform` no longer crops, and the editor opens from the edit button

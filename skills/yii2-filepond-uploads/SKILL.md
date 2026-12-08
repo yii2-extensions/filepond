@@ -77,8 +77,11 @@ a Content Security Policy it needs `worker-src blob:`, or `workersUrl` pointing 
   `<file-pond>`, not FilePond 4 `.filepond--*` classes.
 - `entries` seeds stored files as `{name, size, type, poster, pdf, value}`. A relative `poster` or `pdf` URL is made
   absolute; a URL with a scheme, including a `data:` URI, is used as given. `value` is posted as a plain string while
-  the entry stays in the list. In single-file mode a file the user chooses or drops replaces the kept entry; a form
-  reset restores it.
+  the entry stays in the list. In single-file mode a file the user chooses, drops, or pastes replaces the kept entry; a
+  form reset restores it.
+- `paste` (default `true`) adds files pasted with Ctrl+V or Cmd+V while the widget has the keyboard focus, after a click
+  on it or its label or Tab to its buttons. Pasted files follow the validation, crop, `maxFiles` and single-file rules
+  of chosen files; a nameless file is named after its type (`image.png`). `false` installs no paste listener.
 - `pdfPreview` shows `application/pdf` entries in the browser's built-in PDF viewer, `pdfPreviewHeight` CSS pixels tall
   (default `320`): a chosen file from a `blob:` URL of the local file, a seeded entry from its `pdf` URL, which must be
   `http:` or `https:` and served inline with `Content-Type: application/pdf` from an authorized action the page may
@@ -146,6 +149,11 @@ These look like bugs and are package contracts; do not "fix" them in package or 
 - A file named `.pdf` whose browser-reported type is not `application/pdf` gets no PDF preview, and a browser whose
   `navigator.pdfViewerEnabled` is not `true` (mobile browsers, a viewer turned off) or a policy that refuses `blob:`
   frames leaves every chosen PDF as a plain entry. The preview frame is not sandboxed and not in the tab order.
+- A paste reaches only the widget that has the keyboard focus (FilePond 4 added it to every widget), and is left to the
+  page, not cancelled, while another control or nothing has the focus, the widget is disabled, or the clipboard holds no
+  file. `maxFiles` does not block a paste: the files are added and the list fails the count validation, as for chosen
+  files. While the crop editor is open its dialog has the focus; when it closes, the focus returns to the entry's edit
+  button, or to the widget, so the next paste goes to that widget.
 - Crop editor labels, the PDF preview label and the `EncodedFileValidator` message use the `yii.filepond` category. The
   package `Bootstrap` registers it through Composer `extra.bootstrap` unless the application already configures it; an
   application that does not load `@vendor/yiisoft/extensions.php` must register the category, or the widget and

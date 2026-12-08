@@ -7,7 +7,8 @@
  * and `flipY` when the rotate and flip buttons left the image in another orientation. It describes the image as the
  * editor shows it: the file as the browser shows it, which applies the EXIF orientation of a JPEG, mirrored left to
  * right when `flipX` is `true`, then top to bottom when `flipY` is `true`, then rotated clockwise by `rotate` degrees
- * (`0`, `90`, `180` or `270`); `rect` is in pixels of that image.
+ * (`0`, `90`, `180` or `270`); `rect` is in pixels of that image. When the dialog closes, the focus goes back to the
+ * edit button, or to the widget.
  */
 import Cropper from 'cropperjs';
 import { createTransformExtension } from 'filepond';
@@ -308,12 +309,56 @@ export function toCanvasRectangle(rect, cropperImage) {
 }
 
 /**
+ * Returns the element that has the focus, inside open shadow roots, or `null` when nothing but `<body>` has it.
+ *
+ * @returns {Element|null} Focused element.
+ */
+export function focusedElement() {
+  let element = document.activeElement;
+
+  while (element.shadowRoot?.activeElement) {
+    element = element.shadowRoot.activeElement;
+  }
+
+  return element === document.body ? null : element;
+}
+
+/**
+ * Gives the focus back to the control that had it when the editor opened, in a task queued once the editor closed.
+ *
+ * A modal `<dialog>` returns the focus to that control only when the control can take it while the dialog closes.
+ * FilePond disables the edit button of an entry while the editor runs and enables the same button again a few
+ * microtasks after the editor settles, so the dialog cannot return the focus, which falls to `<body>` when the dialog
+ * leaves the page. The task focuses the control, or, when the control still cannot take the focus or left the page, the
+ * element of the page that had the focus, such as the `<file-pond>` element, which hands it to its own shadow tree.
+ * Nothing moves when no control had the focus, when that element left the page, such as a widget destroyed or replaced
+ * while the editor was open, or when an element other than `<body>` has the focus by then. The page does not scroll.
+ *
+ * @param {Element} previous Element of the page that had the focus when the editor opened, `document.activeElement`.
+ * @param {Element|null} opener Element that had the focus at that time, inside shadow roots, see {@link focusedElement}.
+ */
+export function returnFocus(previous, opener) {
+  setTimeout(() => {
+    if (opener === null || !previous.isConnected || focusedElement() !== null) {
+      return;
+    }
+
+    opener.focus({ preventScroll: true });
+
+    if (focusedElement() !== opener) {
+      previous.focus({ preventScroll: true });
+    }
+  });
+}
+
+/**
  * Opens the crop dialog for an image file.
  *
  * Apply resolves the crop `{ rect, aspectRatio }`, where `aspectRatio` is the active preset (width divided by height)
  * or `null` for a free selection, plus `rotate`, `flipX` and `flipY` when the image is not shown as it is. Reset
  * resolves `null`, which clears a stored crop, its rotation and its mirrors. Cancel, Escape and an image that fails to
- * load resolve `undefined`. Aborting `signal` closes the dialog and rejects with the abort reason.
+ * load resolve `undefined`. Aborting `signal` closes the dialog and rejects with the abort reason. However the dialog
+ * closes, the focus goes back to the control that opened it, see {@link returnFocus}.
  *
  * With `settings.rotateFlip`, the toolbar offers rotate left, rotate right, flip horizontal and flip vertical buttons,
  * disabled until Cropper.js has shown the image. A quarter turn fits the turned image into the canvas and starts the
@@ -330,6 +375,9 @@ export function toCanvasRectangle(rect, cropperImage) {
  */
 export function openCropDialog(file, settings, previousCrop, signal) {
   return new Promise((resolve, reject) => {
+    // The control that opened the editor, such as the edit button of the entry, before the dialog takes the focus.
+    const previousFocus = document.activeElement;
+    const opener = focusedElement();
     const { labels } = settings;
     const previousRect = previousCrop?.rect ?? null;
     const objectUrl = URL.createObjectURL(file);
@@ -516,6 +564,7 @@ export function openCropDialog(file, settings, previousCrop, signal) {
       URL.revokeObjectURL(objectUrl);
       dialog.close();
       dialog.remove();
+      returnFocus(previousFocus, opener);
     };
 
     const finish = (result) => {

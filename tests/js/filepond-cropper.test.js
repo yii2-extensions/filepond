@@ -1367,4 +1367,172 @@ describe('filepond-cropper', () => {
       expect(dialog.close, 'Close must run once.').toHaveBeenCalledOnce();
     });
   });
+
+  describe('focus', () => {
+    /**
+     * Builds a host element of the page with an edit button in its shadow root, as the `<file-pond>` element holds one,
+     * and focuses the button.
+     */
+    function focusOpener() {
+      const host = document.createElement('div');
+
+      host.tabIndex = -1;
+      document.body.append(host);
+
+      const button = document.createElement('button');
+
+      host.attachShadow({ mode: 'open' }).append(button);
+      button.focus();
+
+      return { button, host };
+    }
+
+    /**
+     * Opens the editor from the focused element, then moves the focus into the dialog and disables the opener, as the
+     * browser and FilePond do while the editor runs.
+     */
+    async function openFrom(opener) {
+      const editor = await openEditor();
+
+      editor.cancel.focus();
+      opener.disabled = true;
+
+      return editor;
+    }
+
+    test.each([
+      ['apply', ({ apply, image }) => {
+        loadImage(image);
+        apply.click();
+      }],
+      ['reset', ({ image, tools }) => {
+        loadImage(image);
+        tool(tools, 'Reset').click();
+      }],
+      ['cancel', ({ cancel }) => cancel.click()],
+      ['Escape', ({ dialog }) => dialog.dispatchEvent(new Event('cancel', { cancelable: true }))],
+      ['an image error', ({ image }) => image.dispatchEvent(new Event('error'))],
+      ['an abort', ({ controller }) => controller.abort()],
+    ])('returns the focus to the control that opened the editor after %s', async (_label, close) => {
+      const { button, host } = focusOpener();
+      const editor = await openFrom(button);
+      const focus = vi.spyOn(button, 'focus');
+
+      close(editor);
+
+      expect(document.activeElement, 'The focus falls to the body with the dialog.').toBe(document.body);
+
+      queueMicrotask(() => {
+        button.disabled = false;
+      });
+      await flush();
+
+      expect(focus, 'The page must not scroll.').toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+      expect(host.shadowRoot.activeElement, 'The control has the focus again.').toBe(button);
+      expect(document.activeElement).toBe(host);
+    });
+
+    test('focuses the element of the page when the control stays disabled', async () => {
+      const { button, host } = focusOpener();
+      const { cancel } = await openFrom(button);
+      const focus = vi.spyOn(host, 'focus');
+
+      cancel.click();
+      await flush();
+
+      expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+      expect(document.activeElement).toBe(host);
+      expect(host.shadowRoot.activeElement, 'The disabled control has no focus.').toBeNull();
+    });
+
+    test('focuses the element of the page when the control left it', async () => {
+      const { button, host } = focusOpener();
+      const { cancel } = await openFrom(button);
+
+      button.remove();
+      cancel.click();
+      await flush();
+
+      expect(document.activeElement).toBe(host);
+    });
+
+    test('returns the focus to a control of the page without a shadow root', async () => {
+      const button = document.createElement('button');
+
+      document.body.append(button);
+      button.focus();
+
+      const { cancel } = await openFrom(button);
+
+      queueMicrotask(() => {
+        button.disabled = false;
+      });
+      cancel.click();
+      await flush();
+
+      expect(document.activeElement).toBe(button);
+    });
+
+    test('moves no focus when the element left the page while the editor was open', async () => {
+      const { button, host } = focusOpener();
+      const { cancel } = await openFrom(button);
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+
+      host.remove();
+      button.disabled = false;
+      cancel.click();
+      await flush();
+
+      expect(focus, 'A widget destroyed or replaced keeps no focus.').not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    test('moves no focus when nothing had the focus', async () => {
+      const { cancel } = await openEditor();
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+
+      cancel.click();
+      await flush();
+
+      expect(focus).not.toHaveBeenCalled();
+    });
+
+    test('leaves the focus where the page moved it after the editor closed', async () => {
+      const { button } = focusOpener();
+      const { cancel } = await openFrom(button);
+      const field = document.createElement('input');
+
+      document.body.append(field);
+      button.disabled = false;
+      cancel.click();
+      field.focus();
+
+      const focus = vi.spyOn(button, 'focus');
+
+      await flush();
+
+      expect(focus).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(field);
+    });
+
+    test('finds the focused element inside nested shadow roots', async () => {
+      const { focusedElement } = await load();
+      const { host } = focusOpener();
+      const inner = document.createElement('div');
+      const button = document.createElement('button');
+
+      host.shadowRoot.append(inner);
+      inner.attachShadow({ mode: 'open' }).append(button);
+
+      expect(focusedElement(), 'Nothing in the nested root has the focus yet.').toBe(host.shadowRoot.firstChild);
+
+      button.focus();
+
+      expect(focusedElement()).toBe(button);
+
+      button.blur();
+
+      expect(focusedElement(), 'The body counts as no focus.').toBeNull();
+    });
+  });
 });

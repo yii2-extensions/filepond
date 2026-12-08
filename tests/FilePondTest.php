@@ -626,6 +626,31 @@ final class FilePondTest extends TestCase
         );
     }
 
+    public function testPasteFalseTurnsOffPasteWithoutChangingMarkup(): void
+    {
+        $this->mockWebApplication();
+
+        $view = $this->view();
+
+        $html = FilePond::widget(
+            [
+                'name' => 'attachment',
+                'paste' => false,
+                'view' => $view,
+            ],
+        );
+
+        self::assertSame(
+            "<file-pond class=\"filepond\">\n<input id=\"w0\" name=\"attachment\" type=\"file\">\n</file-pond>",
+            $html,
+            'Markup must not change.',
+        );
+        self::assertFalse(
+            self::config($view)['paste'] ?? null,
+            "Paste must be emitted as 'false'.",
+        );
+    }
+
     public function testPdfPreviewEmitsDefaultHeightAndTitle(): void
     {
         $this->mockWebApplication();
@@ -731,7 +756,7 @@ final class FilePondTest extends TestCase
             'Asset bundle must be registered.',
         );
         self::assertSame(
-            'yii2FilePond.create("w0", {"encoded":false,"noAttribution":false,"workersUrl":null,"locale":'
+            'yii2FilePond.create("w0", {"encoded":false,"noAttribution":false,"paste":true,"workersUrl":null,"locale":'
             . Json::htmlEncode(self::bundledLocale('en-gb'))
             . ',"extensions":{},"entries":[],"cropper":null,"pdfPreview":null});',
             self::script($view),
@@ -800,7 +825,8 @@ final class FilePondTest extends TestCase
             'Markup must match the runtime contract.',
         );
         self::assertSame(
-            'yii2FilePond.create("w0", {"encoded":false,"noAttribution":true,"workersUrl":"\/assets\/dist\/workers",'
+            'yii2FilePond.create("w0", {"encoded":false,"noAttribution":true,"paste":true,'
+            . '"workersUrl":"\/assets\/dist\/workers",'
             . '"locale":' . Json::htmlEncode(self::bundledLocale('en-gb')) . ',"extensions":{'
             . '"FileSizeValidator":{"minSize":1024,"maxSize":"5MB"},'
             . '"FileMimeTypeValidator":{"accept":["image\/*","application\/pdf"]},'

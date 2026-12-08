@@ -122,8 +122,8 @@ final class FilePond extends InputWidget
      * document that {@see $pdfPreview} shows for an `application/pdf` entry, and an optional `value` string posted as
      * given in place of a file so the form can keep it. Relative `poster` and `pdf` URLs are converted to absolute
      * URLs; URLs with a scheme, including `data:` URIs, and protocol-relative URLs are kept as given. The PDF preview
-     * loads only `http:` and `https:` URLs. Without {@see $multiple}, a file the user chooses or drops replaces the
-     * seeded entry.
+     * loads only `http:` and `https:` URLs. Without {@see $multiple}, a file the user chooses, drops, or pastes replaces
+     * the seeded entry.
      *
      * @var list<array<string, mixed>>
      */
@@ -184,6 +184,16 @@ final class FilePond extends InputWidget
      * Whether to hide the FilePond attribution link.
      */
     public bool $noAttribution = false;
+    /**
+     * Whether files pasted from the clipboard are added while the widget has the keyboard focus.
+     *
+     * The user focuses the widget by clicking it or its label, or by moving to one of its buttons with Tab, and pastes
+     * with Ctrl+V or Cmd+V. Only the focused widget receives the files; a paste while another control, or nothing, has
+     * the focus, and a paste without files, are left to the page. A pasted file is handled like a chosen file: it is
+     * validated, transformed, editable, replaces the entry without {@see $multiple}, and counts toward
+     * {@see $maxFiles}. A disabled widget ignores paste, and with `false` the widget does not listen for it.
+     */
+    public bool $paste = true;
     /**
      * Whether to show `application/pdf` entries in the browser's built-in PDF viewer, below the file name.
      *
@@ -323,6 +333,7 @@ final class FilePond extends InputWidget
         return [
             'encoded' => $this->encoded,
             'noAttribution' => $this->noAttribution,
+            'paste' => $this->paste,
             'workersUrl' => $this->workersUrl,
             'locale' => $this->getLocale(),
             'extensions' => $this->getExtensions(),
