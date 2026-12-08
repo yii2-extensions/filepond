@@ -395,7 +395,7 @@ content and encode client names whenever displaying them. `FileSaver` returns a 
 - Submit a valid raster image: the action redirects and a generated filename appears under `runtime/uploads/avatars`.
 - Submit a renamed or oversized file: server validation rejects it even if client checks are bypassed.
 - Crop an image: inspect the saved image's dimensions; submit without cropping and confirm the original dimensions.
-- Rotate an image a quarter turn in the editor: the saved image is turned, with width and height swapped.
+- Rotate an image a quarter turn in the editor: the saved image is turned and, with the `1:1` preset, still square.
 - Test storage failure: the form shows an error; no success redirect is reported.
 
 The [API reference](https://yii2-framework.github.io/docs/extensions/filepond/reference/) documents exact helper
