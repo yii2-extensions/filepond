@@ -3,8 +3,10 @@
  *
  * Serves `tests/browser/fixture.html` (the markup the widget renders) with `php -S`, whose router serves the bundled
  * PHP locales as JSON under `/locale/<code>` and echoes submitted forms as JSON, together with the result of
- * `EncodedFile::fromUploadedFiles()` for every multipart field posted with its crop field and, for every upload, the
- * MIME type detected from its content and whether its extension matches that type, as Yii's `file` validator checks.
+ * `EncodedFile::fromUploadedFiles()` for every multipart field posted with its crop field, the image `ImageCropper`
+ * saves for every cropped file of a multipart crop field or an encoded field (type, size and the color at the center of
+ * each quarter) and, for every upload, the MIME type detected from its content and whether its extension matches that
+ * type, as Yii's `file` validator checks.
  * The tests add files by the file input, the browse button and dropping, edit crops, reset forms and submit in
  * multipart and encoded mode. Responses to form submissions are read through Playwright routes before the page
  * receives them, because the navigation that follows a submission discards the response body. Run with
@@ -305,25 +307,68 @@ $detected = array_map(
     },
     yii\\web\\UploadedFile::getInstancesByName('Upload'),
 );
+// The image ImageCropper saves for each cropped file: its type, size and the fixture color nearest to the center of each
+// quarter, read top-left, top-right, bottom-left, bottom-right; \`null\` for a file without a crop.
+$describe = static function (yii2\\extensions\\filepond\\file\\EncodedFile $file): array|null {
+    if ($file->getCropRectangle() === null) {
+        return null;
+    }
+
+    $saved = (new yii2\\extensions\\filepond\\file\\ImageCropper(4_000_000, 4000, 8_000_000))->crop($file);
+    $image = imagecreatefromstring($saved->getData());
+    $width = imagesx($image);
+    $height = imagesy($image);
+    $nearest = static function (int $x, int $y) use ($image): string {
+        $rgba = imagecolorsforindex($image, imagecolorat($image, $x, $y));
+        $distances = array_map(
+            static fn (array $rgb): int => ($rgba['red'] - $rgb[0]) ** 2 + ($rgba['green'] - $rgb[1]) ** 2
+                + ($rgba['blue'] - $rgb[2]) ** 2,
+            ['red' => [255, 0, 0], 'green' => [0, 255, 0], 'blue' => [0, 0, 255], 'yellow' => [255, 255, 0]],
+        );
+
+        asort($distances);
+
+        return array_key_first($distances);
+    };
+
+    return [
+        'name' => $saved->name,
+        'type' => $saved->getMimeType(),
+        'width' => $width,
+        'height' => $height,
+        'corners' => array_map(
+            static fn (array $point): string => $nearest(intdiv($width * $point[0], 4), intdiv($height * $point[1], 4)),
+            [[1, 1], [3, 1], [1, 3], [3, 3]],
+        ),
+    ];
+};
 $crops = [];
+$saved = [];
 
 foreach ($_POST as $form => $fields) {
-    foreach (is_array($fields) ? $fields : [] as $key => $cropJson) {
-        if (is_string($cropJson) && str_ends_with($key, '_crop')) {
+    foreach (is_array($fields) ? $fields : [] as $key => $value) {
+        if (is_string($value) && str_ends_with($key, '_crop')) {
             $name = $form . '[' . substr($key, 0, -5) . ']';
+            $uploads = yii2\\extensions\\filepond\\file\\EncodedFile::fromUploadedFiles(
+                yii\\web\\UploadedFile::getInstancesByName($name),
+                $value,
+            );
             $crops[$name] = array_map(
                 static fn ($file) => ['md5' => md5($file->getData()), 'rect' => $file->getCropRectangle()],
-                yii2\\extensions\\filepond\\file\\EncodedFile::fromUploadedFiles(
-                    yii\\web\\UploadedFile::getInstancesByName($name),
-                    $cropJson,
-                ),
+                $uploads,
+            );
+            $saved[$name] = array_map($describe, $uploads);
+        } elseif (is_array($value)) {
+            $saved["{$form}[{$key}]"] = array_map(
+                $describe,
+                yii2\\extensions\\filepond\\file\\EncodedFile::partition($value)['files'],
             );
         }
     }
 }
 
 header('Content-Type: application/json');
-echo json_encode(['post' => $_POST, 'files' => $files, 'crops' => $crops, 'detected' => $detected]);
+echo json_encode(['post' => $_POST, 'files' => $files, 'crops' => $crops, 'detected' => $detected, 'saved' => $saved]);
 `;
 
 let browser;
@@ -569,6 +614,82 @@ async function dropFiles(id, files) {
 async function applyCrop() {
   await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__button--primary').click();
   await page.locator('dialog.yii2-filepond-cropper').waitFor({ state: 'detached' });
+}
+
+/**
+ * Renders an image of the given size with a red, green, blue and yellow quarter, clockwise from the top left, and
+ * returns it as a Playwright file payload.
+ */
+async function createQuarters(name, width, height, mimeType = 'image/png') {
+  const base64 = await page.evaluate(([w, h, type]) => {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+
+    canvas.width = w;
+    canvas.height = h;
+    [['#ff0000', 0, 0], ['#00ff00', w / 2, 0], ['#0000ff', 0, h / 2], ['#ffff00', w / 2, h / 2]].forEach(
+      ([color, x, y]) => {
+        context.fillStyle = color;
+        context.fillRect(x, y, w / 2, h / 2);
+      },
+    );
+
+    return canvas.toDataURL(type, 1).split(',')[1];
+  }, [width, height, mimeType]);
+
+  return { name, mimeType, buffer: Buffer.from(base64, 'base64') };
+}
+
+/**
+ * Returns a copy of a JPEG payload with an APP1 EXIF segment holding the given orientation after its start marker.
+ */
+function withOrientation(file, orientation) {
+  const short = (value) => {
+    const buffer = Buffer.alloc(2);
+
+    buffer.writeUInt16BE(value);
+
+    return buffer;
+  };
+  const long = (value) => {
+    const buffer = Buffer.alloc(4);
+
+    buffer.writeUInt32BE(value);
+
+    return buffer;
+  };
+  const entry = Buffer.concat([short(0x0112), short(3), long(1), short(orientation), short(0)]);
+  const payload = Buffer.concat([
+    Buffer.from('Exif\0\0MM', 'latin1'),
+    short(0x2a),
+    long(8),
+    short(1),
+    entry,
+    long(0),
+  ]);
+  const segment = Buffer.concat([Buffer.from([0xff, 0xe1]), short(payload.length + 2), payload]);
+
+  return { ...file, buffer: Buffer.concat([file.buffer.subarray(0, 2), segment, file.buffer.subarray(2)]) };
+}
+
+/**
+ * Clicks tool buttons of the open crop dialog by title, in order; Playwright waits until each one is enabled.
+ */
+async function clickTools(titles) {
+  for (const title of titles) {
+    await page.locator(`dialog.yii2-filepond-cropper .yii2-filepond-cropper__tool[title="${title}"]`).click();
+  }
+}
+
+/**
+ * Asserts the size of a saved image within one pixel of rounding, and the colors at the centers of its quarters.
+ */
+function assertSaved(saved, [width, height], corners) {
+  assert.ok(
+    Math.abs(saved.width - width) <= 1 && Math.abs(saved.height - height) <= 1,
+    `Saved ${saved.width}x${saved.height}, expected about ${width}x${height}.`,
+  );
+  assert.deepEqual(saved.corners, corners, 'Colors at the quarter centers, clockwise from the top left.');
 }
 
 const COVER_CROPPER = {
@@ -1809,6 +1930,241 @@ describe('yii2-filepond bundle', () => {
     assert.equal(field.crop.rect.width, field.crop.rect.height, 'The editor posts a square.');
     assert.ok(field.crop.rect.height <= 200, 'The square fits the image.');
     assert.deepEqual([rect.width, rect.height], [field.crop.rect.width, field.crop.rect.height]);
+    assert.deepEqual(errors, []);
+  });
+
+  for (const [label, tools, orientation, size, corners] of [
+    ['a right turn', ['Rotate right'], { rotate: 90, flipX: false, flipY: false }, [160, 240], ['blue', 'red', 'yellow', 'green']],
+    ['a left turn', ['Rotate left'], { rotate: 270, flipX: false, flipY: false }, [160, 240], ['green', 'yellow', 'red', 'blue']],
+    ['a half turn', ['Rotate right', 'Rotate right'], { rotate: 180, flipX: false, flipY: false }, [240, 160], ['yellow', 'blue', 'green', 'red']],
+    ['a horizontal flip', ['Flip horizontal'], { rotate: 0, flipX: true, flipY: false }, [240, 160], ['green', 'red', 'yellow', 'blue']],
+    ['a vertical flip', ['Flip vertical'], { rotate: 0, flipX: false, flipY: true }, [240, 160], ['blue', 'yellow', 'red', 'green']],
+    ['a right turn and a horizontal flip', ['Rotate right', 'Flip horizontal'], { rotate: 270, flipX: true, flipY: false }, [160, 240], ['red', 'blue', 'green', 'yellow']],
+  ]) {
+    test(`saves the pixels of ${label} in multipart mode`, async () => {
+      await addFiles('upload-photos', [await createQuarters('photo.png', 300, 200)]);
+      await waitForValid('upload-photos');
+      await openEditor('upload-photos');
+      await clickTools(tools);
+      await applyCrop();
+      await page.waitForFunction(() => document.getElementById('upload-photos-crop').value !== '');
+      await waitForValid('upload-photos');
+
+      const [field] = JSON.parse(await page.inputValue('#upload-photos-crop'));
+      const echo = await submit('gallery');
+      const [saved] = echo.saved['Upload[photos]'];
+
+      assert.deepEqual(
+        { rotate: field.crop.rotate, flipX: field.crop.flipX, flipY: field.crop.flipY },
+        orientation,
+        'The crop field posts the orientation.',
+      );
+      assert.equal(saved.type, 'image/png');
+      assertSaved(saved, size, corners);
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  for (const [preset, ratio, size] of [['16:9', 16 / 9, [160, 90]], ['1:1', 1, [160, 160]]]) {
+    test(`keeps a fixed ${preset} preset after a quarter turn`, async () => {
+      await addFiles('upload-file', [await createQuarters('photo.png', 300, 200)]);
+      await waitForValid('upload-file');
+      await openEditor('upload-file');
+      await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__ratio', { hasText: preset }).click();
+      await clickTools(['Rotate right']);
+      await applyCrop();
+      await page.waitForFunction(() => document.getElementById('upload-file-crop').value !== '');
+      await waitForValid('upload-file');
+
+      const [field] = JSON.parse(await page.inputValue('#upload-file-crop'));
+      const echo = await submit('multipart');
+      const [saved] = echo.saved['Upload[file]'];
+
+      assert.equal(field.crop.aspectRatio, ratio);
+      assert.equal(field.crop.rotate, 90);
+      assert.ok(Math.abs(field.crop.rect.width / field.crop.rect.height - ratio) < 0.02, 'The posted rectangle has the ratio.');
+      assertSaved(saved, size, ['blue', 'red', 'yellow', 'green']);
+      assert.ok(Math.abs(saved.width / saved.height - ratio) < 0.02, 'The saved image has the ratio.');
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  test('turns the file that imageTransform produced', async () => {
+    await page.evaluate(([target, config]) => window.yii2FilePond.create(target, config), [
+      'upload-photos',
+      {
+        cropper: { ...COVER_CROPPER, aspectRatio: null, inputId: 'upload-photos-crop' },
+        extensions: { ImageBitmapTransform: { width: 150 } },
+        noAttribution: true,
+      },
+    ]);
+    const original = await createQuarters('photo.png', 300, 200);
+
+    await addFiles('upload-photos', [original]);
+    await page.waitForFunction((size) => {
+      const file = document.getElementById('upload-photos').currentEntries[0]?.file;
+
+      return file instanceof File && file.size !== size;
+    }, original.buffer.length);
+    await waitForValid('upload-photos');
+    await openEditor('upload-photos');
+
+    const natural = await page.evaluate(() => {
+      const { naturalHeight, naturalWidth } = document.querySelector('dialog.yii2-filepond-cropper cropper-image').$image;
+
+      return [naturalWidth, naturalHeight];
+    });
+
+    await clickTools(['Rotate right']);
+    await applyCrop();
+    await page.waitForFunction(() => document.getElementById('upload-photos-crop').value !== '');
+    await waitForValid('upload-photos');
+
+    const echo = await submit('gallery');
+
+    assert.deepEqual(natural, [150, 100], 'The editor shows the transformed file.');
+    assertSaved(echo.saved['Upload[photos]'][0], [80, 120], ['blue', 'red', 'yellow', 'green']);
+    assert.deepEqual(errors, []);
+  });
+
+  test('shows a stored orientation again when the editor is reopened', async () => {
+    await addFiles('upload-photos', [await createQuarters('photo.png', 300, 200)]);
+    await waitForValid('upload-photos');
+    await openEditor('upload-photos');
+    await clickTools(['Rotate left', 'Flip vertical']);
+    await applyCrop();
+    await page.waitForFunction(() => document.getElementById('upload-photos-crop').value !== '');
+
+    const first = await page.inputValue('#upload-photos-crop');
+
+    await openEditor('upload-photos');
+    await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__tool[title="Rotate left"]:not([disabled])')
+      .waitFor();
+
+    const reopened = await page.evaluate(() => document.querySelector('dialog.yii2-filepond-cropper cropper-image')
+      .$getTransform()
+      .slice(0, 4)
+      .map((value) => Math.sign(value) + 0));
+
+    await applyCrop();
+    await page.waitForTimeout(100);
+
+    const second = await page.inputValue('#upload-photos-crop');
+    const [{ crop }] = JSON.parse(second);
+
+    await waitForValid('upload-photos');
+
+    const echo = await submit('gallery');
+
+    assert.deepEqual(reopened, [0, 1, 1, 0], 'The image is shown turned and mirrored again.');
+    assert.equal(second, first, 'Applying again posts the same state.');
+    assert.deepEqual([crop.rotate, crop.flipX, crop.flipY], [90, false, true]);
+    assertSaved(echo.saved['Upload[photos]'][0], [160, 240], ['red', 'blue', 'green', 'yellow']);
+    assert.deepEqual(errors, []);
+  });
+
+  test('operates the rotate and flip buttons with the keyboard in toolbar order', async () => {
+    await addFiles('upload-photos', [await createQuarters('photo.png', 300, 200)]);
+    await waitForValid('upload-photos');
+    await openEditor('upload-photos');
+    await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__tool[title="Rotate right"]:not([disabled])')
+      .waitFor();
+    await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__tool[title="Zoom in"]').focus();
+
+    const order = [];
+
+    for (let step = 0; step < 5; step++) {
+      await page.keyboard.press('Tab');
+      order.push(await page.evaluate(() => document.activeElement.getAttribute('aria-label')));
+    }
+
+    await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__tool[title="Rotate right"]').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__tool[title="Flip vertical"]').focus();
+    await page.keyboard.press('Space');
+    await page.locator('dialog.yii2-filepond-cropper .yii2-filepond-cropper__button--primary').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('dialog.yii2-filepond-cropper').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.getElementById('upload-photos-crop').value !== '');
+
+    const [{ crop }] = JSON.parse(await page.inputValue('#upload-photos-crop'));
+
+    assert.deepEqual(order, ['Rotate left', 'Rotate right', 'Flip horizontal', 'Flip vertical', 'Reset']);
+    assert.deepEqual([crop.rotate, crop.flipX, crop.flipY], [270, false, true]);
+    assert.deepEqual(errors, []);
+  });
+
+  test('shows no rotate or flip button and posts no orientation with rotateFlip false', async () => {
+    await page.evaluate(([target, config]) => window.yii2FilePond.create(target, config), [
+      'upload-photos',
+      { cropper: { ...COVER_CROPPER, inputId: 'upload-photos-crop', rotateFlip: false }, noAttribution: true },
+    ]);
+    await addFiles('upload-photos', [await createQuarters('photo.png', 300, 200)]);
+    await waitForValid('upload-photos');
+    await openEditor('upload-photos');
+
+    const titles = await page.evaluate(() => [...document.querySelectorAll('dialog .yii2-filepond-cropper__tool')]
+      .map((button) => button.title));
+
+    await applyCrop();
+    await page.waitForFunction(() => document.getElementById('upload-photos-crop').value !== '');
+
+    const [{ crop }] = JSON.parse(await page.inputValue('#upload-photos-crop'));
+
+    assert.deepEqual(titles, ['Zoom out', 'Zoom in', 'Reset']);
+    assert.deepEqual(Object.keys(crop), ['rect', 'aspectRatio']);
+    assert.deepEqual(errors, []);
+  });
+
+  test('saves the pixels of a turn and a flip in encoded mode', async () => {
+    await addFiles('upload-files', [await createQuarters('photo.png', 300, 200)]);
+    await waitForEntries('upload-files', 2);
+    await openEditor('upload-files', (await entryNames('upload-files')).indexOf('photo.png'));
+    await clickTools(['Rotate right', 'Flip vertical']);
+    await applyCrop();
+    await page.waitForFunction(() => document.getElementById('upload-files').currentEntries
+      .some((entry) => entry.state.crop?.rotate !== undefined));
+    await waitForPostedFiles('encoded', 'Upload[files][]', 2);
+    await page.waitForFunction(() => [...document.querySelectorAll('#encoded input[type="hidden"]')]
+      .some((input) => input.value.includes('"rotate"')));
+
+    const echo = await submit('encoded');
+    const payload = echo.post.Upload.files.map((value) => (value.startsWith('{') ? JSON.parse(value) : null))
+      .find((value) => value !== null);
+    const saved = echo.saved['Upload[files]'].find((value) => value !== null);
+
+    assert.deepEqual(
+      [payload.metadata.crop.rotate, payload.metadata.crop.flipX, payload.metadata.crop.flipY],
+      [270, false, true],
+    );
+    assertSaved(saved, [160, 240], ['yellow', 'green', 'blue', 'red']);
+    assert.deepEqual(errors, []);
+  });
+
+  test('turns a JPEG shown in its EXIF orientation back in encoded mode', async () => {
+    const jpeg = withOrientation(await createQuarters('photo.jpg', 300, 200, 'image/jpeg'), 6);
+
+    await addFiles('upload-files', [jpeg]);
+    await waitForEntries('upload-files', 2);
+    await openEditor('upload-files', (await entryNames('upload-files')).indexOf('photo.jpg'));
+
+    const natural = await page.evaluate(() => {
+      const { naturalHeight, naturalWidth } = document.querySelector('dialog.yii2-filepond-cropper cropper-image').$image;
+
+      return [naturalWidth, naturalHeight];
+    });
+
+    await clickTools(['Rotate left']);
+    await applyCrop();
+    await page.waitForFunction(() => [...document.querySelectorAll('#encoded input[type="hidden"]')]
+      .some((input) => input.value.includes('"rotate"')));
+
+    const echo = await submit('encoded');
+    const saved = echo.saved['Upload[files]'].find((value) => value !== null);
+
+    assert.deepEqual(natural, [200, 300], 'The browser shows the JPEG in its EXIF orientation.');
+    assert.equal(saved.type, 'image/jpeg');
+    assertSaved(saved, [240, 160], ['red', 'green', 'blue', 'yellow']);
     assert.deepEqual(errors, []);
   });
 

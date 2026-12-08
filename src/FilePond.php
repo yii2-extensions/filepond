@@ -70,10 +70,11 @@ final class FilePond extends InputWidget
     /**
      * Whether to enable the Cropper.js crop editor for image entries.
      *
-     * The editor stores a `crop` state, `{rect: {x, y, width, height}, aspectRatio}`, in source image pixels; the image
-     * itself is posted unchanged. In multipart mode the state is posted in the hidden input named by
-     * {@see $cropInputName}; in encoded mode it travels in the payload `metadata.crop`. Apply it on the server with
-     * {@see \yii2\extensions\filepond\file\ImageCropper}.
+     * The editor stores a `crop` state, `{rect: {x, y, width, height}, aspectRatio}`, plus `rotate`, `flipX`, and
+     * `flipY` when the image was rotated or flipped with the {@see $cropRotateFlip} tools; `rect` is in pixels of the
+     * image as the editor showed it. The image itself is posted unchanged. In multipart mode the state is posted in
+     * the hidden input named by {@see $cropInputName}; in encoded mode it travels in the payload `metadata.crop`. Apply
+     * it on the server with {@see \yii2\extensions\filepond\file\ImageCropper}.
      */
     public bool $crop = false;
     /**
@@ -91,12 +92,22 @@ final class FilePond extends InputWidget
      *
      * - `aspectRatios`: preset buttons; defaults to `['free', '1:1', '16:9', '4:3', '3:2']`, where `free` renders the
      *   translated label.
-     * - `labels`: texts replacing the translated `title`, `apply`, `cancel`, `reset`, `zoomIn`, `zoomOut`, and `free`.
+     * - `labels`: texts replacing the translated `title`, `apply`, `cancel`, `reset`, `zoomIn`, `zoomOut`,
+     *   `rotateLeft`, `rotateRight`, `flipHorizontal`, `flipVertical`, and `free`.
      * - `options`: options passed to the Cropper.js constructor, such as `template` or `container`.
      *
      * @var array<string, mixed>
      */
     public array $cropper = [];
+    /**
+     * Whether the crop editor offers the rotate left, rotate right, flip horizontal, and flip vertical buttons; applies
+     * with {@see $crop}.
+     *
+     * The buttons turn the image in 90-degree steps and mirror it, and the crop state records them in `rotate`,
+     * `flipX`, and `flipY` only when the image is not in its original orientation. With `false`, the editor shows no
+     * such button and the crop state never carries those keys.
+     */
+    public bool $cropRotateFlip = true;
     /**
      * Whether to post each file as a JSON payload, `{name, type, data, metadata}`, instead of a multipart upload.
      *
@@ -355,8 +366,12 @@ final class FilePond extends InputWidget
         $labels = [
             'apply' => Yii::t(self::TRANSLATION_CATEGORY, 'Apply'),
             'cancel' => Yii::t(self::TRANSLATION_CATEGORY, 'Cancel'),
+            'flipHorizontal' => Yii::t(self::TRANSLATION_CATEGORY, 'Flip horizontal'),
+            'flipVertical' => Yii::t(self::TRANSLATION_CATEGORY, 'Flip vertical'),
             'free' => Yii::t(self::TRANSLATION_CATEGORY, 'Free'),
             'reset' => Yii::t(self::TRANSLATION_CATEGORY, 'Reset'),
+            'rotateLeft' => Yii::t(self::TRANSLATION_CATEGORY, 'Rotate left'),
+            'rotateRight' => Yii::t(self::TRANSLATION_CATEGORY, 'Rotate right'),
             'title' => Yii::t(self::TRANSLATION_CATEGORY, 'Edit image'),
             'zoomIn' => Yii::t(self::TRANSLATION_CATEGORY, 'Zoom in'),
             'zoomOut' => Yii::t(self::TRANSLATION_CATEGORY, 'Zoom out'),
@@ -368,6 +383,7 @@ final class FilePond extends InputWidget
             [
                 'aspectRatio' => $this->cropAspectRatio,
                 'aspectRatios' => self::ASPECT_RATIOS,
+                'rotateFlip' => $this->cropRotateFlip,
                 'labels' => [],
                 'options' => [],
             ],

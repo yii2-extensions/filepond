@@ -154,9 +154,11 @@ final class FilePondTest extends TestCase
         );
 
         self::assertStringContainsString(
-            '"cropper":{"aspectRatio":"4:3","aspectRatios":["free","4:3"],"labels":{"apply":"Crop","cancel":"Cancel",'
-            . '"free":"Free","reset":"Reset","title":"Edit image","zoomIn":"Zoom in","zoomOut":"Zoom out"},'
-            . '"options":{"container":"#editor"},"inputId":"w0-crop"},"pdfPreview":null});',
+            '"cropper":{"aspectRatio":"4:3","aspectRatios":["free","4:3"],"rotateFlip":true,"labels":{"apply":"Crop",'
+            . '"cancel":"Cancel","flipHorizontal":"Flip horizontal","flipVertical":"Flip vertical","free":"Free",'
+            . '"reset":"Reset","rotateLeft":"Rotate left","rotateRight":"Rotate right","title":"Edit image",'
+            . '"zoomIn":"Zoom in","zoomOut":"Zoom out"},"options":{"container":"#editor"},"inputId":"w0-crop"},'
+            . '"pdfPreview":null});',
             self::script($view),
             'Custom presets, labels, and options must be merged over the defaults.',
         );
@@ -178,11 +180,65 @@ final class FilePondTest extends TestCase
         );
 
         self::assertStringContainsString(
-            '"cropper":{"aspectRatio":null,"aspectRatios":["free","1:1","16:9","4:3","3:2"],"labels":{"apply":"Apply",'
-            . '"cancel":"Cancel","free":"Free","reset":"Reset","title":"Edit image","zoomIn":"Zoom in",'
-            . '"zoomOut":"Zoom out"},"options":{},"inputId":"w0-crop"},"pdfPreview":null});',
+            '"cropper":{"aspectRatio":null,"aspectRatios":["free","1:1","16:9","4:3","3:2"],"rotateFlip":true,'
+            . '"labels":{"apply":"Apply","cancel":"Cancel","flipHorizontal":"Flip horizontal",'
+            . '"flipVertical":"Flip vertical","free":"Free","reset":"Reset","rotateLeft":"Rotate left",'
+            . '"rotateRight":"Rotate right","title":"Edit image","zoomIn":"Zoom in","zoomOut":"Zoom out"},'
+            . '"options":{},"inputId":"w0-crop"},"pdfPreview":null});',
             self::script($view),
             'Defaults must be emitted with an empty options object.',
+        );
+    }
+
+    public function testCropRotateFlipTurnsOffEditorTools(): void
+    {
+        $this->mockWebApplication();
+
+        $view = $this->view();
+
+        FilePond::widget(
+            [
+                'name' => 'file',
+                'crop' => true,
+                'cropRotateFlip' => false,
+                'view' => $view,
+            ],
+        );
+
+        $cropper = self::config($view)['cropper'] ?? null;
+
+        self::assertIsArray(
+            $cropper,
+            'Cropper configuration must be an object.',
+        );
+        self::assertFalse(
+            $cropper['rotateFlip'] ?? null,
+            "Editor must receive 'rotateFlip' as 'false'.",
+        );
+    }
+
+    public function testCropRotateFlipWithoutCropRendersNoCropper(): void
+    {
+        $this->mockWebApplication();
+
+        $view = $this->view();
+
+        $html = FilePond::widget(
+            [
+                'name' => 'file',
+                'cropRotateFlip' => false,
+                'view' => $view,
+            ],
+        );
+
+        self::assertNull(
+            self::config($view)['cropper'] ?? null,
+            'Turning the tools off without the editor must not add one.',
+        );
+        self::assertStringNotContainsString(
+            '-crop',
+            $html,
+            'No crop input must be rendered.',
         );
     }
 
@@ -755,9 +811,11 @@ final class FilePondTest extends TestCase
             . '"MediaResolutionValidator":{"minWidth":200}},'
             . '"entries":[{"name":"a.jpg","size":1234,"type":"image\/jpeg",'
             . '"poster":"https:\/\/example.com\/a.jpg","value":"a.jpg"}],'
-            . '"cropper":{"aspectRatio":"1:1","aspectRatios":["free","1:1","16:9","4:3","3:2"],'
-            . '"labels":{"apply":"Apply","cancel":"Cancel","free":"Free","reset":"Reset","title":"Edit image",'
-            . '"zoomIn":"Zoom in","zoomOut":"Zoom out"},"options":{},"inputId":"w0-crop"},"pdfPreview":null});',
+            . '"cropper":{"aspectRatio":"1:1","aspectRatios":["free","1:1","16:9","4:3","3:2"],"rotateFlip":true,'
+            . '"labels":{"apply":"Apply","cancel":"Cancel","flipHorizontal":"Flip horizontal",'
+            . '"flipVertical":"Flip vertical","free":"Free","reset":"Reset","rotateLeft":"Rotate left",'
+            . '"rotateRight":"Rotate right","title":"Edit image","zoomIn":"Zoom in","zoomOut":"Zoom out"},'
+            . '"options":{},"inputId":"w0-crop"},"pdfPreview":null});',
             self::script($view),
             'Configuration must match the runtime contract.',
         );

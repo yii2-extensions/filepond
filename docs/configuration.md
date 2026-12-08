@@ -39,6 +39,7 @@ JavaScript. Set the file name, multiple selection, and required state with `name
 | `cropAspectRatio`   | `string\|null`               | `null`  | Initial editor ratio in `width:height` format            |
 | `cropInputName`     | `string\|null`               | `null`  | Name of the hidden crop input in multipart mode          |
 | `cropper`           | `array<string, mixed>`       | `[]`    | Editor presets, labels, and Cropper.js options           |
+| `cropRotateFlip`    | `bool`                       | `true`  | Rotate and flip buttons of the crop editor               |
 | `encoded`           | `bool`                       | `false` | `DataURLStore`; one JSON payload per file                |
 | `entries`           | `list<array>`                | `[]`    | Seeded entries, such as stored files on update forms     |
 | `extensions`        | `array<string, mixed>`       | `[]`    | Extension options keyed by name, merged last             |
@@ -107,16 +108,32 @@ Both modes produce `EncodedFile` objects on the server, so `ImageCropper` and `F
 ## Crop editor
 
 `crop` adds an edit button to the image preview of each raster image. It opens a native `<dialog>` with a Cropper.js 2
-canvas, aspect ratio presets, zoom, and reset. The file itself is never changed in the browser: the editor stores a crop
-state in source image pixels,
+canvas, aspect ratio presets, zoom, rotate left, rotate right, flip horizontal, flip vertical, and reset. The file
+itself is never changed in the browser: the editor stores a crop state,
 
 ```json
 { "rect": { "x": 50, "y": 0, "width": 300, "height": 300 }, "aspectRatio": 1 }
 ```
 
-where `aspectRatio` is the active preset as width divided by height, or `null` for a free selection. Reopening the
-editor restores the rectangle and its preset. With a fixed preset, a selection that extends past the image, for example
-after zooming out, yields the largest rectangle with the preset ratio inside the image, centered on the overlap.
+where `aspectRatio` is the active preset as width divided by height, or `null` for a free selection. When the rotate and
+flip buttons leave the image in another orientation, the state also carries `rotate`, `flipX`, and `flipY`:
+
+```json
+{ "rect": { "x": 0, "y": 40, "width": 300, "height": 300 }, "aspectRatio": 1, "rotate": 90, "flipX": true, "flipY": false }
+```
+
+The state describes the image as the editor shows it. Start from the file as the browser shows it, which applies the
+EXIF orientation of a JPEG; mirror it left to right when `flipX` is `true`, then top to bottom when `flipY` is `true`;
+then rotate it clockwise by `rotate` degrees, `0`, `90`, `180`, or `270`. `rect` is in pixels of that image, and the
+crop is taken last. A state without the three keys describes the file in its EXIF orientation.
+
+The rotate buttons turn the image a quarter turn, fit it into the canvas again, and start the selection over, centered
+and with the active preset, so a fixed preset still holds. The flip buttons mirror the image and the selection with it,
+keeping the zoom and the selected content. The buttons are disabled until the image is shown. Reopening the editor shows
+the stored orientation and restores the rectangle and its preset; reset clears the rectangle, the rotation, and the
+flips. With a fixed preset, a selection that extends past the image, for example after zooming out, yields the largest
+rectangle with the preset ratio inside the image, centered on the overlap. The preview in the list keeps showing the
+posted file, without the crop, the rotation, or the flips.
 
 - In multipart mode the widget renders a hidden input whose value is a JSON array of `{name, size, crop}` objects, one
   per posted file in list order, which is the upload order, with the name and size of the posted file and `crop` set to
@@ -133,7 +150,8 @@ after zooming out, yields the largest rectangle with the preset ratio inside the
   files.
 - In encoded mode the crop state travels in the payload's `metadata.crop`, and no hidden input is rendered.
 
-`ImageCropper` applies the rectangle on the server.
+`ImageCropper` applies the flips, the rotation, and the rectangle on the server; see
+[image processing limits](uploads.md#image-processing-limits).
 
 ```php
 use yii2\extensions\filepond\FilePond;
@@ -157,8 +175,14 @@ combine `'cropAspectRatio' => '1:1'` with `'cropper' => ['aspectRatios' => ['1:1
 
 - `aspectRatios`: preset buttons as `width:height` strings, or `free` for a free selection; defaults to
   `['free', '1:1', '16:9', '4:3', '3:2']`.
-- `labels`: texts replacing the translated `title`, `apply`, `cancel`, `reset`, `zoomIn`, `zoomOut`, and `free`.
-- `options`: options passed to the Cropper.js constructor, such as `template` or `container`.
+- `labels`: texts replacing the translated `title`, `apply`, `cancel`, `reset`, `zoomIn`, `zoomOut`, `rotateLeft`,
+  `rotateRight`, `flipHorizontal`, `flipVertical`, and `free`.
+- `options`: options passed to the Cropper.js constructor, such as `template` or `container`. A custom `template` must
+  not make `<cropper-image>` `rotatable` or `skewable`, because the crop state records right-angle turns and mirrors
+  only; the rotate and flip buttons need it `scalable` or `translatable`, and leave the image unchanged otherwise.
+
+Set `cropRotateFlip` to `false` to remove the rotate and flip buttons; the crop state then never carries `rotate`,
+`flipX`, or `flipY`. It applies with `crop`, and is ignored without it.
 
 `cropAspectRatio` must be a `width:height` pair of positive numbers. Setting `cropAspectRatio` or `cropper` without
 `crop` throws `InvalidConfigException` from `init()`.

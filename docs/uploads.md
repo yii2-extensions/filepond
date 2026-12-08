@@ -1,9 +1,9 @@
 # Receive and store uploads
 
 By default the widget submits files as regular multipart uploads, so the controller reads them with
-`yii\web\UploadedFile`. The crop rectangle chosen in the editor arrives in a companion hidden field, and
-`EncodedFile::fromUploadedFiles()` joins both, so `ImageCropper` and `FileSaver` process the upload. The
-[encoded mode](#encoded-mode) posts JSON payloads in the model attribute instead and uses the same helpers.
+`yii\web\UploadedFile`. The crop state chosen in the editor, a rectangle plus any rotation and flips, arrives in a
+companion hidden field, and `EncodedFile::fromUploadedFiles()` joins both, so `ImageCropper` and `FileSaver` process the
+upload. The [encoded mode](#encoded-mode) posts JSON payloads in the model attribute instead and uses the same helpers.
 
 The example accepts one avatar, validates it, crops it on the server, saves it outside the web root, and redirects after
 success. Use the application's existing authentication and namespace layout; the paths below follow a Yii 22 application
@@ -226,13 +226,29 @@ accounting. Enforce process or container memory limits separately when a failed 
 the serving application. These predecode checks are not a hard limit on the whole process. Request body limits remain
 necessary before creating an `EncodedFile`.
 
-The editor supplies the rectangle in source image pixels. With a fixed preset, such as the square above, it keeps the
-preset ratio even when the selection extends past the image after zooming out. The cropper intersects the rectangle with
-the image bounds and honors JPEG EXIF orientation when `exif` is available; when the intersection changes the rectangle
-and the crop carries an `aspectRatio`, it reduces the intersection to the largest centered rectangle with that ratio. It
-returns an unchanged file without decoding if no usable rectangle exists; this no-op does not validate the image. Limit
-or decode failures throw `RuntimeException`, handled by the catch block above. If the application requires square output
-or fixed dimensions, enforce that requirement on the resulting image rather than relying on the client rectangle.
+The editor supplies the crop state described in the [crop editor](configuration.md#crop-editor) guide: the rectangle in
+pixels of the image as it was shown, plus `rotate`, `flipX`, and `flipY` when the user turned or mirrored the image.
+`ImageCropper` rebuilds that image before it crops, in this order: it decodes the file, applies the JPEG EXIF
+orientation when `exif` is available, mirrors the image left to right for `flipX` and top to bottom for `flipY`, rotates
+it clockwise by `rotate`, and only then intersects the rectangle with the image bounds. With a fixed preset, such as the
+square above, the editor keeps the preset ratio even when the selection extends past the image after zooming out; when
+the intersection changes the rectangle and the crop carries an `aspectRatio`, the cropper reduces the intersection to
+the largest centered rectangle with that ratio.
+
+Mirrors and right-angle rotations copy pixels exactly, without resampling or background fill: PNG and WebP keep their
+alpha channel, and GIF and other palette images keep their palette and transparent color. The limits apply to the source
+before decoding, and a rotation does not change the pixel count; a quarter turn holds a second copy of the image in
+memory while it runs, as the EXIF rotation of a JPEG does. GD decodes only the first frame of an animated GIF, so the
+saved file is a still image of that frame.
+
+The cropper returns an unchanged file without decoding if no usable rectangle exists, also when the state carries a
+rotation or flips, which apply only together with a rectangle; the editor always posts one. A state whose `rotate` is
+not `0`, `90`, `180`, or `270`, or whose `flipX` or `flipY` is not a boolean, is ignored as a whole, like a malformed
+rectangle, so a rectangle is never applied to an image in another orientation. This no-op does not validate the image.
+Limit, decode, or rotation failures throw `RuntimeException`, handled by the catch block above. If the application
+requires square output or fixed dimensions, enforce that requirement on the resulting image rather than relying on the
+client rectangle. Code that crops with another image library reads the state from `$file->metadata['crop']` and must
+apply the flips and rotation before `getCropRectangle()`.
 
 When the widget also sets `imageTransform`, the browser re-encodes the image before it is posted and the rectangle
 refers to those transformed bytes. A transform that changes the format also changes the extension of the posted name,
@@ -379,6 +395,7 @@ content and encode client names whenever displaying them. `FileSaver` returns a 
 - Submit a valid raster image: the action redirects and a generated filename appears under `runtime/uploads/avatars`.
 - Submit a renamed or oversized file: server validation rejects it even if client checks are bypassed.
 - Crop an image: inspect the saved image's dimensions; submit without cropping and confirm the original dimensions.
+- Rotate an image a quarter turn in the editor: the saved image is turned, with width and height swapped.
 - Test storage failure: the form shows an error; no success redirect is reported.
 
 The [API reference](https://yii2-framework.github.io/docs/extensions/filepond/reference/) documents exact helper

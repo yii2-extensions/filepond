@@ -93,6 +93,14 @@ final class MockerExtension implements Extension
             ],
             [
                 'namespace' => $namespace,
+                'name' => 'imagecreate',
+                'function' => static fn(int $width, int $height): GdImage|false => MockerFunctions::imagecreate(
+                    $width,
+                    $height,
+                ),
+            ],
+            [
+                'namespace' => $namespace,
                 'name' => 'imagecreatefromstring',
                 'function' => static fn(string $data): GdImage|false => MockerFunctions::imagecreatefromstring($data),
             ],

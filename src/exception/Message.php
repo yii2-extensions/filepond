@@ -154,6 +154,13 @@ enum Message: string
     case IMAGE_PIXEL_LIMIT_EXCEEDED = "Image '%s' exceeds the source pixel limit of %d.";
 
     /**
+     * Error when GD cannot turn a decoded image to its EXIF orientation and the crop state's rotation.
+     *
+     * Format: "Unable to rotate image data of file '%s'."
+     */
+    case IMAGE_ROTATE_FAILED = "Unable to rotate image data of file '%s'.";
+
+    /**
      * Error when a crop aspect ratio does not follow the `width:height` format.
      *
      * Format: "Crop aspect ratio must use the 'width:height' format with positive numbers; received '%s'."
