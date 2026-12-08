@@ -206,12 +206,13 @@ final readonly class EncodedFile
      * Creates the files of one multipart FilePond input, attaching the crop state posted in its companion crop input.
      *
      * The crop input holds a JSON array of `{name, size, crop}` entries, one per file the widget posted, in the order
-     * of the uploads, where `crop` is `{rect: {x, y, width, height}, aspectRatio}` or `null`; it is empty when no file
-     * was cropped. The entries are paired with the uploads by position, because PHP may change the client name of an
-     * upload, for example `"` becomes `%22` and a `\` keeps only the part after it, so `name` only describes the
-     * file. Pass every upload of the input, in the order PHP received them. A crop input with another number of entries
-     * than uploads, or an entry whose `size` differs from the upload at its position, throws instead of attaching a crop
-     * to the wrong file or dropping it.
+     * of the uploads, where `crop` is the crop state, `{rect: {x, y, width, height}, aspectRatio}` plus `rotate`,
+     * `flipX`, and `flipY` when the image was rotated or flipped, or `null`; it is empty when no file was cropped. The
+     * entries are paired with the uploads by position, because PHP may change the client name of an upload, for
+     * example `"` becomes `%22` and a `\` keeps only the part after it, so `name` only describes the file. Pass every
+     * upload of the input, in the order PHP received them. A crop input with another number of entries than uploads,
+     * or an entry whose `size` differs from the upload at its position, throws instead of attaching a crop to the wrong
+     * file or dropping it.
      *
      * @param array<array-key, UploadedFile> $files Uploaded files, for example from {@see UploadedFile::getInstances()}.
      * @param string|null $cropJson Value of the companion crop input, or `null` or an empty string when absent.
@@ -255,7 +256,12 @@ final readonly class EncodedFile
     }
 
     /**
-     * Returns the crop rectangle in source image pixels stored by the Cropper.js editor.
+     * Returns the crop rectangle stored by the Cropper.js editor, rounded to whole pixels.
+     *
+     * The rectangle is in pixels of the image as the editor showed it: the file with its EXIF orientation applied, then
+     * mirrored by the crop state's `flipX` and `flipY` and rotated clockwise by its `rotate` degrees, when present.
+     * Without those keys that is the file in its EXIF orientation. {@see ImageCropper::crop()} applies the whole state;
+     * code that crops with another library must apply the flips and rotation before this rectangle.
      *
      * @return array{x: int, y: int, width: int, height: int}|null Rectangle, or `null` when the file was not cropped.
      */

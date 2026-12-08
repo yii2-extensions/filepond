@@ -11,6 +11,7 @@ use function get_debug_type;
 use function is_int;
 use function is_resource;
 use function is_string;
+use function max;
 
 /**
  * Stateful stub for internal functions mocked in the `file` and `i18n` namespaces.
@@ -120,6 +121,16 @@ final class MockerFunctions
         }
 
         return @\getimagesizefromstring($data);
+    }
+
+    public static function imagecreate(int $width, int $height): GdImage|false
+    {
+        if (array_key_exists('imagecreate', self::$overrides)) {
+            /** @var false|GdImage */
+            return self::$overrides['imagecreate'];
+        }
+
+        return \imagecreate(max(1, $width), max(1, $height));
     }
 
     public static function imagecreatefromstring(string $data): GdImage|false

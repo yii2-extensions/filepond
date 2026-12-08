@@ -6,6 +6,8 @@ namespace yii2\extensions\filepond\tests\provider;
 
 use yii2\extensions\filepond\tests\file\ImageCropperTest;
 
+use function range;
+
 /**
  * Data provider for {@see ImageCropperTest} test cases.
  */
@@ -106,6 +108,50 @@ final class ImageCropperProvider
     }
 
     /**
+     * @return iterable<string, array{int, array{x: int, y: int, width: int, height: int}}>
+     */
+    public static function aspectRatiosAfterRotation(): iterable
+    {
+        yield 'square of the wide image' => [0, ['x' => 8, 'y' => 0, 'width' => 16, 'height' => 16]];
+        yield 'square of the image turned upright' => [90, ['x' => 0, 'y' => 8, 'width' => 16, 'height' => 16]];
+    }
+
+    /**
+     * @return iterable<string, array{int<1, 8>, int, bool, bool}>
+     */
+    public static function exifOrientationsWithTransforms(): iterable
+    {
+        $transforms = [
+            'rotation' => [90, false, false],
+            'horizontal flip' => [0, true, false],
+            'vertical flip and rotation' => [270, false, true],
+            'both flips and rotation' => [180, true, true],
+        ];
+
+        foreach (range(1, 8) as $orientation) {
+            foreach ($transforms as $label => [$rotate, $flipX, $flipY]) {
+                yield "orientation {$orientation}, {$label}" => [$orientation, $rotate, $flipX, $flipY];
+            }
+        }
+    }
+
+    /**
+     * @return iterable<string, array{int, bool, bool}>
+     */
+    public static function flipsAndRotations(): iterable
+    {
+        foreach ([0, 90, 180, 270] as $rotate) {
+            foreach ([false, true] as $flipX) {
+                foreach ([false, true] as $flipY) {
+                    $label = "rotate {$rotate}" . ($flipX ? ', flipX' : '') . ($flipY ? ', flipY' : '');
+
+                    yield $label => [$rotate, $flipX, $flipY];
+                }
+            }
+        }
+    }
+
+    /**
      * @return iterable<string, array{mixed}>
      */
     public static function ignoredAspectRatios(): iterable
@@ -115,5 +161,24 @@ final class ImageCropperProvider
         yield 'zero' => [0];
         yield 'negative' => [-1];
         yield 'infinite' => [INF];
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function malformedTransforms(): iterable
+    {
+        yield 'free angle' => [['rotate' => 45]];
+        yield 'negative angle' => [['rotate' => -90]];
+        yield 'full turn' => [['rotate' => 360]];
+        yield 'numeric string angle' => [['rotate' => '90']];
+        yield 'float angle' => [['rotate' => 90.0]];
+        yield 'boolean angle' => [['rotate' => true]];
+        yield 'null angle' => [['rotate' => null]];
+        yield 'string horizontal flip' => [['flipX' => 'true']];
+        yield 'integer horizontal flip' => [['flipX' => 1]];
+        yield 'null horizontal flip' => [['flipX' => null]];
+        yield 'integer vertical flip' => [['flipY' => 0]];
+        yield 'valid angle with malformed flip' => [['rotate' => 90, 'flipY' => 'false']];
     }
 }

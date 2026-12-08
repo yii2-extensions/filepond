@@ -38,10 +38,14 @@ Rename these widget properties:
   of the image preview, so `imageEditInstantEdit` and the other `imageEdit*` options have no equivalent. Apply
   `ImageCropper` on the server to every cropped upload. In multipart mode the crop arrives in the hidden `<name>_crop`
   input (or `cropInputName`); read it with `EncodedFile::fromUploadedFiles()`. The crop state is now
-  `{rect, aspectRatio}`: `rect` is unchanged, `aspectRatio` holds the active preset as width divided by height (formerly
-  `selectionRatio`) instead of the rectangle's height-to-width ratio, and `center`, `flip`, `rotation`, `scaleToFit`,
-  and `zoom` were removed. `ImageCropper` now reduces a rectangle it clamps to the image to that `aspectRatio`, so do
-  not pass it crop states posted by forms of earlier releases.
+  `{rect, aspectRatio}`: `aspectRatio` holds the active preset as width divided by height (formerly `selectionRatio`)
+  instead of the rectangle's height-to-width ratio, and `center`, `flip`, `rotation`, `scaleToFit`, and `zoom` were
+  removed. `ImageCropper` now reduces a rectangle it clamps to the image to that `aspectRatio`, so do not pass it crop
+  states posted by forms of earlier releases.
+- The crop editor has rotate and flip buttons by default. After a rotation or flip the crop state also carries `rotate`
+  (clockwise degrees: `0`, `90`, `180`, or `270`), `flipX`, and `flipY`, and `rect` is in pixels of the turned and
+  mirrored image. `ImageCropper` applies them before the rectangle; code that crops with another image library must do
+  the same, or set `cropRotateFlip` to `false` to remove the buttons.
 - `cropAspectRatio` and `cropper` now require `crop`; either one without it throws `InvalidConfigException`.
 - In encoded mode, kept seeded entries post their `value`. Set `allowValues` on `EncodedFileValidator` and split the
   request value with `EncodedFile::partition()` instead of discarding the stored identifier before validation.

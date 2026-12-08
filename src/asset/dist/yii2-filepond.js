@@ -17257,21 +17257,75 @@
   var DEFAULT_LABELS = {
     apply: "Apply",
     cancel: "Cancel",
+    flipHorizontal: "Flip horizontal",
+    flipVertical: "Flip vertical",
     free: "Free",
     reset: "Reset",
+    rotateLeft: "Rotate left",
+    rotateRight: "Rotate right",
     title: "Edit image",
     zoomIn: "Zoom in",
     zoomOut: "Zoom out"
   };
   var ICONS = {
+    flipHorizontal: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v2m0 4v2m0 4v2m0 4v2"></path><path d="M9 6v12H3z"></path><path d="M15 6v12h6z"></path></svg>',
+    flipVertical: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h2m4 0h2m4 0h2m4 0h2"></path><path d="M18 9H6V3z"></path><path d="M18 15H6v6z"></path></svg>',
     reset: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>',
+    rotateLeft: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="10" y="10" width="11" height="11" rx="1.5"></rect><path d="M14 4H9a5 5 0 0 0-5 5v3"></path><polyline points="1 9 4 12 7 9"></polyline></svg>',
+    rotateRight: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="10" width="11" height="11" rx="1.5"></rect><path d="M10 4h5a5 5 0 0 1 5 5v3"></path><polyline points="17 9 20 12 23 9"></polyline></svg>',
     zoomIn: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="11" y1="8" x2="11" y2="14"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>',
     zoomOut: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>'
   };
+  var INITIAL_COVERAGE = 0.8;
   var RESIZE_HANDLES = ["n", "e", "s", "w", "ne", "nw", "se", "sw"];
   var ZOOM_STEP = 0.1;
   var dialogCount = 0;
   var clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+  function toOrientation(crop) {
+    return { rotate: crop?.rotate ?? 0, flipX: crop?.flipX ?? false, flipY: crop?.flipY ?? false };
+  }
+  function isUpright({ rotate, flipX, flipY }) {
+    return rotate === 0 && !flipX && !flipY;
+  }
+  function turnOrientation({ rotate, flipX, flipY }, degrees) {
+    return { rotate: (rotate + degrees + 360) % 360, flipX, flipY };
+  }
+  function mirrorOrientation({ rotate, flipX, flipY }, horizontal) {
+    const nextX = horizontal ? !flipX : flipX;
+    const nextY = horizontal ? flipY : !flipY;
+    const reversed = (360 - rotate) % 360;
+    if (nextX && nextY) {
+      return { rotate: (reversed + 180) % 360, flipX: false, flipY: false };
+    }
+    return { rotate: reversed, flipX: nextX, flipY: nextY };
+  }
+  function toOrientationMatrix({ rotate, flipX, flipY }) {
+    const x16 = flipX ? -1 : 1;
+    const y16 = flipY ? -1 : 1;
+    return {
+      0: [x16, 0, 0, y16],
+      90: [0, x16, -y16, 0],
+      180: [-x16, 0, 0, -y16],
+      270: [0, -x16, y16, 0]
+    }[rotate];
+  }
+  function toImageFrame(cropperImage) {
+    const { naturalHeight, naturalWidth } = cropperImage.$image;
+    const [a25, b20, c25, d24, e22, f17] = cropperImage.$getTransform();
+    const quarterTurn = a25 === 0;
+    const width = quarterTurn ? naturalHeight : naturalWidth;
+    const height = quarterTurn ? naturalWidth : naturalHeight;
+    const scaleX = Math.hypot(a25, c25);
+    const scaleY = Math.hypot(b20, d24);
+    return {
+      x: (naturalWidth - width * scaleX) / 2 + e22,
+      y: (naturalHeight - height * scaleY) / 2 + f17,
+      width,
+      height,
+      scaleX,
+      scaleY
+    };
+  }
   function parseAspectRatio(value) {
     if (typeof value === "number") {
       return value > 0 && Number.isFinite(value) ? value : null;
@@ -17289,7 +17343,7 @@
   function createTemplate(aspectRatio) {
     const ratio = aspectRatio === null ? "" : ` aspect-ratio="${aspectRatio}"`;
     const handles = RESIZE_HANDLES.map((direction) => `<cropper-handle action="${direction}-resize"></cropper-handle>`).join("");
-    return `<cropper-canvas background><cropper-image scalable translatable initial-fit="contain"></cropper-image><cropper-shade hidden></cropper-shade><cropper-handle action="select" plain></cropper-handle><cropper-selection initial-coverage="0.8" movable resizable precise${ratio}><cropper-grid role="grid" covered></cropper-grid><cropper-crosshair centered></cropper-crosshair><cropper-handle action="move" theme-color="rgba(255, 255, 255, 0.35)"></cropper-handle>` + handles + "</cropper-selection></cropper-canvas>";
+    return `<cropper-canvas background><cropper-image scalable translatable initial-fit="contain"></cropper-image><cropper-shade hidden></cropper-shade><cropper-handle action="select" plain></cropper-handle><cropper-selection initial-coverage="${INITIAL_COVERAGE}" movable resizable precise${ratio}><cropper-grid role="grid" covered></cropper-grid><cropper-crosshair centered></cropper-crosshair><cropper-handle action="move" theme-color="rgba(255, 255, 255, 0.35)"></cropper-handle>` + handles + "</cropper-selection></cropper-canvas>";
   }
   function createElement(tag, className) {
     const element = document.createElement(tag);
@@ -17319,19 +17373,16 @@
     };
   }
   function toSourceRectangle(selection, cropperImage, aspectRatio = null) {
-    const { naturalHeight, naturalWidth } = cropperImage.$image;
-    const [a25, , , d24, e22, f17] = cropperImage.$getTransform();
-    const centerX = naturalWidth / 2;
-    const centerY = naturalHeight / 2;
-    const left = (selection.x - e22 - centerX) / a25 + centerX;
-    const top = (selection.y - f17 - centerY) / d24 + centerY;
-    const x16 = clamp(left, 0, naturalWidth);
-    const y16 = clamp(top, 0, naturalHeight);
+    const frame = toImageFrame(cropperImage);
+    const left = (selection.x - frame.x) / frame.scaleX;
+    const top = (selection.y - frame.y) / frame.scaleY;
+    const x16 = clamp(left, 0, frame.width);
+    const y16 = clamp(top, 0, frame.height);
     const overlap = {
       x: x16,
       y: y16,
-      width: clamp(left + selection.width / a25, 0, naturalWidth) - x16,
-      height: clamp(top + selection.height / d24, 0, naturalHeight) - y16
+      width: clamp(left + selection.width / frame.scaleX, 0, frame.width) - x16,
+      height: clamp(top + selection.height / frame.scaleY, 0, frame.height) - y16
     };
     const rect = aspectRatio === null ? overlap : fitAspectRatio(overlap, aspectRatio);
     return {
@@ -17342,15 +17393,12 @@
     };
   }
   function toCanvasRectangle(rect, cropperImage) {
-    const image = cropperImage.$image;
-    const [a25, , , d24, e22, f17] = cropperImage.$getTransform();
-    const centerX = image.naturalWidth / 2;
-    const centerY = image.naturalHeight / 2;
+    const frame = toImageFrame(cropperImage);
     return {
-      x: a25 * (rect.x - centerX) + centerX + e22,
-      y: d24 * (rect.y - centerY) + centerY + f17,
-      width: rect.width * a25,
-      height: rect.height * d24
+      x: frame.x + rect.x * frame.scaleX,
+      y: frame.y + rect.y * frame.scaleY,
+      width: rect.width * frame.scaleX,
+      height: rect.height * frame.scaleY
     };
   }
   function openCropDialog(file, settings, previousCrop, signal) {
@@ -17377,6 +17425,8 @@
       const ratioButtons = [];
       let activeRatio = parseAspectRatio(previousCrop === null ? settings.aspectRatio : previousCrop.aspectRatio);
       let cropper = null;
+      let orientation = toOrientation(null);
+      let shown = null;
       const listen = (target, type, handler, once2 = false) => {
         target.addEventListener(type, handler, { once: once2, signal: listeners.signal });
       };
@@ -17414,6 +17464,75 @@
         const rect = toCanvasRectangle(previousRect, cropperImage);
         selection.$change(rect.x, rect.y, rect.width, rect.height, activeRatio === null ? NaN : activeRatio, true);
       };
+      const showOrientation = (cropperImage, next, scale, x16, y16) => {
+        const [a25, b20, c25, d24] = toOrientationMatrix(next);
+        const matrix = [a25 * scale, b20 * scale, c25 * scale, d24 * scale, x16, y16];
+        cropperImage.$setTransform(matrix);
+        if (cropperImage.$getTransform().some((value, index) => value !== matrix[index])) {
+          return false;
+        }
+        orientation = next;
+        return true;
+      };
+      const fitOrientation = (cropperImage, next) => {
+        const { naturalHeight, naturalWidth } = cropperImage.$image;
+        const { offsetHeight, offsetWidth } = cropperImage.parentElement;
+        const quarterTurn = next.rotate % 180 !== 0;
+        const scale = Math.min(
+          offsetWidth / (quarterTurn ? naturalHeight : naturalWidth),
+          offsetHeight / (quarterTurn ? naturalWidth : naturalHeight)
+        );
+        const x16 = (offsetWidth - naturalWidth) / 2;
+        const y16 = (offsetHeight - naturalHeight) / 2;
+        return showOrientation(cropperImage, next, scale, x16, y16);
+      };
+      const turn = (degrees) => {
+        const selection = getSelection();
+        if (selection === null || !fitOrientation(shown, turnOrientation(orientation, degrees))) {
+          return;
+        }
+        const frame = toImageFrame(shown);
+        const width = frame.width * frame.scaleX;
+        const height = frame.height * frame.scaleY;
+        const box = {
+          x: frame.x + width * (1 - INITIAL_COVERAGE) / 2,
+          y: frame.y + height * (1 - INITIAL_COVERAGE) / 2,
+          width: width * INITIAL_COVERAGE,
+          height: height * INITIAL_COVERAGE
+        };
+        const rect = activeRatio === null ? box : fitAspectRatio(box, activeRatio);
+        selection.$change(rect.x, rect.y, rect.width, rect.height, activeRatio === null ? NaN : activeRatio, true);
+      };
+      const mirror = (horizontal) => {
+        const selection = getSelection();
+        if (selection === null) {
+          return;
+        }
+        const [a25, b20, , , e22, f17] = shown.$getTransform();
+        if (!showOrientation(shown, mirrorOrientation(orientation, horizontal), Math.hypot(a25, b20), e22, f17)) {
+          return;
+        }
+        const { naturalHeight, naturalWidth } = shown.$image;
+        const { x: x16, y: y16, width, height } = selection;
+        selection.$change(
+          horizontal ? naturalWidth + 2 * e22 - x16 - width : x16,
+          horizontal ? y16 : naturalHeight + 2 * f17 - y16 - height,
+          width,
+          height,
+          activeRatio === null ? NaN : activeRatio,
+          true
+        );
+      };
+      const restore = (cropperImage) => {
+        const stored = toOrientation(previousCrop);
+        if (isUpright(stored) || fitOrientation(cropperImage, stored)) {
+          restoreSelection(cropperImage);
+        }
+        shown = cropperImage;
+        orientationTools.forEach(([button]) => {
+          button.disabled = false;
+        });
+      };
       const close = () => {
         listeners.abort();
         if (cropper !== null) {
@@ -17437,14 +17556,15 @@
         if (rect.width === 0 || rect.height === 0) {
           return;
         }
-        finish({ rect, aspectRatio: activeRatio });
+        const crop = { rect, aspectRatio: activeRatio };
+        finish(isUpright(orientation) ? crop : { ...crop, ...orientation });
       };
       const initializeCropper = () => {
         cropper = new Cropper(image, { template: createTemplate(activeRatio), ...settings.options });
         const cropperImage = getImage();
         if (cropperImage !== null) {
           cropperImage.$ready(() => {
-            restoreSelection(cropperImage);
+            restore(cropperImage);
           });
         }
       };
@@ -17465,6 +17585,16 @@
         });
         ratioButtons.push(entry);
         ratios.appendChild(button);
+      });
+      const orientationTools = settings.rotateFlip ? [
+        [createButton(`${CLASS}__tool`, labels.rotateLeft, ICONS.rotateLeft), () => turn(-90)],
+        [createButton(`${CLASS}__tool`, labels.rotateRight, ICONS.rotateRight), () => turn(90)],
+        [createButton(`${CLASS}__tool`, labels.flipHorizontal, ICONS.flipHorizontal), () => mirror(true)],
+        [createButton(`${CLASS}__tool`, labels.flipVertical, ICONS.flipVertical), () => mirror(false)]
+      ] : [];
+      orientationTools.forEach(([button, action]) => {
+        button.disabled = true;
+        listen(button, "click", action);
       });
       activateRatio(ratioButtons.find((entry) => entry.ratio === activeRatio));
       title.id = titleId;
@@ -17487,7 +17617,7 @@
       });
       header.appendChild(title);
       body.appendChild(image);
-      toolbar.append(zoomOut, zoomIn, reset);
+      toolbar.append(zoomOut, zoomIn, ...orientationTools.map(([button]) => button), reset);
       if (ratioButtons.length > 0) {
         toolbar.appendChild(ratios);
       }
@@ -17505,7 +17635,8 @@
       aspectRatio: props.aspectRatio,
       aspectRatios: Array.isArray(props.aspectRatios) ? props.aspectRatios : DEFAULT_ASPECT_RATIOS,
       labels: { ...DEFAULT_LABELS, ...props.labels },
-      options: { ...props.options }
+      options: { ...props.options },
+      rotateFlip: props.rotateFlip !== false
     };
   }
   function isCroppable(file) {
@@ -17519,6 +17650,7 @@
       aspectRatios: DEFAULT_ASPECT_RATIOS,
       labels: {},
       options: {},
+      rotateFlip: true,
       openEditor: openCropDialog
     },
     factory: ({ props }, { updateEntry }) => ({

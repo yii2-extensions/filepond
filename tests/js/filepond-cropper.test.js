@@ -30,9 +30,21 @@ vi.mock('cropperjs', () => ({
 
 const CLASS = 'yii2-filepond-cropper';
 const ICONS = {
+  flipHorizontal:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v2m0 4v2m0 4v2m0 4v2"></path>'
+    + '<path d="M9 6v12H3z"></path><path d="M15 6v12h6z"></path></svg>',
+  flipVertical:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h2m4 0h2m4 0h2m4 0h2"></path>'
+    + '<path d="M18 9H6V3z"></path><path d="M18 15H6v6z"></path></svg>',
   reset:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline>'
     + '<path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>',
+  rotateLeft:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="10" y="10" width="11" height="11" rx="1.5"></rect>'
+    + '<path d="M14 4H9a5 5 0 0 0-5 5v3"></path><polyline points="1 9 4 12 7 9"></polyline></svg>',
+  rotateRight:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="10" width="11" height="11" rx="1.5"></rect>'
+    + '<path d="M10 4h5a5 5 0 0 1 5 5v3"></path><polyline points="17 9 20 12 23 9"></polyline></svg>',
   zoomIn:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle>'
     + '<line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="11" y1="8" x2="11" y2="14"></line>'
@@ -43,9 +55,15 @@ const ICONS = {
 };
 
 /**
- * Image of 1200x800 natural pixels shown at half size with its top-left corner at the canvas origin.
+ * Image of 1200x800 natural pixels shown at half size with its top-left corner at the canvas origin, which fills the
+ * default 600x400 canvas of `FakeCropperImage`.
  */
 const TRANSFORM = [0.5, 0, 0, 0.5, -300, -200];
+
+/**
+ * Tool titles in toolbar order with the default labels.
+ */
+const TOOLS = ['Zoom out', 'Zoom in', 'Rotate left', 'Rotate right', 'Flip horizontal', 'Flip vertical', 'Reset'];
 
 function expectedTemplate(aspectRatio) {
   const ratio = aspectRatio === undefined ? '' : ` aspect-ratio="${aspectRatio}"`;
@@ -71,15 +89,28 @@ function expectedTemplate(aspectRatio) {
 }
 
 class FakeCropperImage {
-  constructor(transform = TRANSFORM, naturalWidth = 1200, naturalHeight = 800) {
+  constructor(transform = TRANSFORM, naturalWidth = 1200, naturalHeight = 800, canvas = [600, 400]) {
     this.$image = { naturalWidth, naturalHeight };
+    this.parentElement = { offsetWidth: canvas[0], offsetHeight: canvas[1] };
     this.transform = transform;
     this.readyCallbacks = [];
     this.$zoom = vi.fn();
+    this.$setTransform = vi.fn((matrix) => {
+      this.transform = [...matrix];
+    });
+  }
+
+  /**
+   * Makes Cropper.js keep its transform, as when a listener cancels it.
+   */
+  refuse() {
+    this.$setTransform.mockImplementation(() => {});
+
+    return this;
   }
 
   $getTransform() {
-    return this.transform;
+    return [...this.transform];
   }
 
   $ready(callback) {
@@ -149,6 +180,13 @@ async function openEditor(props = {}, previousCrop = null) {
 
 function loadImage(image) {
   image.dispatchEvent(new Event('load'));
+}
+
+/**
+ * Returns the tool button with the given title.
+ */
+function tool(tools, title) {
+  return tools.find((button) => button.title === title);
 }
 
 function pressed(buttons) {
@@ -223,13 +261,18 @@ describe('filepond-cropper', () => {
         aspectRatios: DEFAULT_ASPECT_RATIOS,
         labels: DEFAULT_LABELS,
         options: {},
+        rotateFlip: true,
       });
       expect(DEFAULT_ASPECT_RATIOS, 'Default presets.').toEqual(['free', '1:1', '16:9', '4:3', '3:2']);
       expect(DEFAULT_LABELS, 'Default labels.').toEqual({
         apply: 'Apply',
         cancel: 'Cancel',
+        flipHorizontal: 'Flip horizontal',
+        flipVertical: 'Flip vertical',
         free: 'Free',
         reset: 'Reset',
+        rotateLeft: 'Rotate left',
+        rotateRight: 'Rotate right',
         title: 'Edit image',
         zoomIn: 'Zoom in',
         zoomOut: 'Zoom out',
@@ -251,8 +294,20 @@ describe('filepond-cropper', () => {
         aspectRatios: ['1:1'],
         labels: expect.objectContaining({ apply: 'Aplicar', cancel: 'Cancel' }),
         options: { background: false },
+        rotateFlip: true,
       });
       expect(settings.options, 'Options must be copied.').not.toBe(options);
+    });
+
+    test.each([
+      [false, false],
+      [true, true],
+      [undefined, true],
+      [0, true],
+    ])('turns the rotate and flip buttons off only for rotateFlip %j', async (rotateFlip, expected) => {
+      const { createSettings } = await load();
+
+      expect(createSettings({ rotateFlip }).rotateFlip).toBe(expected);
     });
 
     test('ignores presets that are not a list', async () => {
@@ -392,6 +447,392 @@ describe('filepond-cropper', () => {
     });
   });
 
+  describe('orientation', () => {
+    test.each([
+      [null, { rotate: 0, flipX: false, flipY: false }],
+      [{ rect: {}, aspectRatio: 1 }, { rotate: 0, flipX: false, flipY: false }],
+      [{ rotate: 90, flipX: true, flipY: false }, { rotate: 90, flipX: true, flipY: false }],
+      [{ rotate: 270, flipY: true }, { rotate: 270, flipX: false, flipY: true }],
+    ])('reads the orientation of %j', async (crop, expected) => {
+      const { toOrientation } = await load();
+
+      expect(toOrientation(crop)).toEqual(expected);
+    });
+
+    test.each([
+      [{ rotate: 0, flipX: false, flipY: false }, true],
+      [{ rotate: 90, flipX: false, flipY: false }, false],
+      [{ rotate: 0, flipX: true, flipY: false }, false],
+      [{ rotate: 0, flipX: false, flipY: true }, false],
+    ])('tells whether %j is upright', async (orientation, expected) => {
+      const { isUpright } = await load();
+
+      expect(isUpright(orientation)).toBe(expected);
+    });
+
+    test.each([
+      [0, 90, 90],
+      [270, 90, 0],
+      [0, -90, 270],
+      [90, -90, 0],
+    ])('turns from %i by %i degrees to %i', async (rotate, degrees, expected) => {
+      const { turnOrientation } = await load();
+
+      expect(turnOrientation({ rotate, flipX: true, flipY: false }, degrees)).toEqual({
+        rotate: expected,
+        flipX: true,
+        flipY: false,
+      });
+    });
+
+    test.each([
+      ['mirrors an upright image left to right', [0, false, false], true, [0, true, false]],
+      ['mirrors an upright image top to bottom', [0, false, false], false, [0, false, true]],
+      ['reverses the rotation of a turned image', [90, false, false], true, [270, true, false]],
+      ['undoes a mirror', [0, true, false], true, [0, false, false]],
+      ['stores both mirrors as a half turn', [0, true, false], false, [180, false, false]],
+      ['adds the half turn to a reversed rotation', [90, false, true], true, [90, false, false]],
+      ['keeps a half turn without mirrors', [180, false, false], false, [180, false, true]],
+    ])('%s', async (_label, [rotate, flipX, flipY], horizontal, [nextRotate, nextX, nextY]) => {
+      const { mirrorOrientation } = await load();
+
+      expect(mirrorOrientation({ rotate, flipX, flipY }, horizontal)).toEqual({
+        rotate: nextRotate,
+        flipX: nextX,
+        flipY: nextY,
+      });
+    });
+
+    test.each([
+      [0, false, false, [1, 0, 0, 1]],
+      [0, true, false, [-1, 0, 0, 1]],
+      [0, false, true, [1, 0, 0, -1]],
+      [90, false, false, [0, 1, -1, 0]],
+      [90, true, false, [0, -1, -1, 0]],
+      [90, false, true, [0, 1, 1, 0]],
+      [180, false, false, [-1, 0, 0, -1]],
+      [180, true, false, [1, 0, 0, -1]],
+      [180, false, true, [-1, 0, 0, 1]],
+      [270, false, false, [0, -1, 1, 0]],
+      [270, true, false, [0, 1, 1, 0]],
+      [270, false, true, [0, -1, -1, 0]],
+    ])('shows rotate %i, flipX %j, flipY %j with the matrix %j', async (rotate, flipX, flipY, expected) => {
+      const { toOrientationMatrix } = await load();
+
+      expect(toOrientationMatrix({ rotate, flipX, flipY })).toEqual(expected);
+    });
+  });
+
+  describe('rectangles in another orientation', () => {
+    // 1200x800 image turned a quarter at half size: shown 400x600 with its top-left corner at (100, -100).
+    const TURNED = [0, 0.5, -0.5, 0, -300, -200];
+
+    test.each([
+      ['a quarter turn', TURNED],
+      ['a quarter turn with a mirror', [0, -0.5, -0.5, 0, -300, -200]],
+      ['the opposite quarter turn', [0, -0.5, 0.5, 0, -300, -200]],
+    ])('maps a selection after %s into pixels of the turned image', async (_label, transform) => {
+      const { toCanvasRectangle, toSourceRectangle } = await load();
+      const image = new FakeCropperImage(transform);
+      const rect = { x: 100, y: 300, width: 200, height: 400 };
+
+      expect(toSourceRectangle({ x: 150, y: 50, width: 100, height: 200 }, image), 'Canvas to image.').toEqual(rect);
+      expect(toCanvasRectangle(rect, image), 'Image to canvas.').toEqual({ x: 150, y: 50, width: 100, height: 200 });
+    });
+
+    test('clips a selection to the turned image', async () => {
+      const { toSourceRectangle } = await load();
+      const image = new FakeCropperImage(TURNED);
+
+      expect(toSourceRectangle({ x: 50, y: -150, width: 500, height: 700 }, image)).toEqual({
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 1200,
+      });
+    });
+
+    test('keeps a 16:9 preset in the turned image', async () => {
+      const { toSourceRectangle } = await load();
+      const image = new FakeCropperImage(TURNED);
+
+      expect(toSourceRectangle({ x: 50, y: 0, width: 640, height: 100 }, image, 16 / 9)).toEqual({
+        x: 222,
+        y: 200,
+        width: 356,
+        height: 200,
+      });
+    });
+
+    test.each([
+      ['left to right', [-0.5, 0, 0, 0.5, -300, -200]],
+      ['top to bottom', [0.5, 0, 0, -0.5, -300, -200]],
+      ['in both directions', [-0.5, 0, 0, -0.5, -300, -200]],
+    ])('maps a selection of an image mirrored %s', async (_label, transform) => {
+      const { toCanvasRectangle, toSourceRectangle } = await load();
+      const image = new FakeCropperImage(transform);
+
+      expect(toSourceRectangle({ x: 150, y: 50, width: 300, height: 300 }, image)).toEqual({
+        x: 300,
+        y: 100,
+        width: 600,
+        height: 600,
+      });
+      expect(toCanvasRectangle({ x: 300, y: 100, width: 600, height: 600 }, image)).toEqual({
+        x: 150,
+        y: 50,
+        width: 300,
+        height: 300,
+      });
+    });
+  });
+
+  describe('rotate and flip', () => {
+    /**
+     * 1600x800 image fitted into the 600x400 canvas: shown 600x300 at (0, 50).
+     */
+    const WIDE = [0.375, 0, 0, 0.375, -500, -200];
+
+    async function openReady(props = {}, previousCrop = null) {
+      const editor = await openEditor(props, previousCrop);
+
+      loadImage(editor.image);
+      cropper.image.ready();
+
+      return editor;
+    }
+
+    test('disables the buttons until Cropper.js shows the image', async () => {
+      const { image, tools } = await openEditor();
+      const disabled = () => tools.map((button) => button.disabled);
+
+      expect(disabled(), 'Disabled before the image loads.').toEqual([false, false, true, true, true, true, false]);
+
+      TOOLS.slice(2, 6).forEach((title) => tool(tools, title).click());
+      loadImage(image);
+      TOOLS.slice(2, 6).forEach((title) => tool(tools, title).click());
+
+      expect(disabled(), 'Disabled until the image is shown.').toEqual([false, false, true, true, true, true, false]);
+      expect(cropper.image.$setTransform, 'Nothing is transformed before the image is shown.').not.toHaveBeenCalled();
+      expect(cropper.selection.$change, 'The selection stays.').not.toHaveBeenCalled();
+
+      cropper.image.ready();
+
+      expect(disabled(), 'Enabled once the image is shown.').toEqual(Array(7).fill(false));
+    });
+
+    test('ignores the buttons when Cropper.js exposes no selection', async () => {
+      cropper.selection = null;
+
+      const { tools } = await openReady();
+
+      TOOLS.slice(2, 6).forEach((title) => tool(tools, title).click());
+
+      expect(cropper.image.$setTransform).not.toHaveBeenCalled();
+    });
+
+    test('turns the image right, fits it and starts the selection over', async () => {
+      cropper.image = new FakeCropperImage(WIDE, 1600, 800);
+
+      const { tools } = await openReady();
+
+      tool(tools, 'Rotate right').click();
+
+      expect(cropper.image.$setTransform).toHaveBeenCalledExactlyOnceWith([0, 0.25, -0.25, 0, -500, -200]);
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(
+        expect.closeTo(220),
+        expect.closeTo(40),
+        expect.closeTo(160),
+        expect.closeTo(320),
+        NaN,
+        true,
+      );
+    });
+
+    test('turns the image left with a fixed preset', async () => {
+      cropper.image = new FakeCropperImage(WIDE, 1600, 800);
+
+      const { tools } = await openReady({ aspectRatio: '16:9' });
+
+      tool(tools, 'Rotate left').click();
+
+      expect(cropper.image.$setTransform).toHaveBeenCalledExactlyOnceWith([0, -0.25, 0.25, 0, -500, -200]);
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(
+        expect.closeTo(220),
+        expect.closeTo(155),
+        expect.closeTo(160),
+        expect.closeTo(90),
+        16 / 9,
+        true,
+      );
+    });
+
+    test('fits a turned image that is limited by the canvas width', async () => {
+      cropper.image = new FakeCropperImage([0.25, 0, 0, 0.25, -200, -500], 800, 1600, [400, 600]);
+
+      const { tools } = await openReady();
+
+      tool(tools, 'Rotate right').click();
+
+      expect(cropper.image.$setTransform).toHaveBeenCalledExactlyOnceWith([0, 0.25, -0.25, 0, -200, -500]);
+    });
+
+    test('mirrors the image left to right and the selection with it', async () => {
+      cropper.selection = new FakeSelection({ x: 100, y: 20 });
+
+      const { tools } = await openReady();
+
+      tool(tools, 'Flip horizontal').click();
+
+      expect(cropper.image.$setTransform).toHaveBeenCalledExactlyOnceWith([-0.5, 0, 0, 0.5, -300, -200]);
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(200, 20, 300, 300, NaN, true);
+    });
+
+    test('mirrors the image top to bottom and the selection with it, keeping the preset', async () => {
+      cropper.selection = new FakeSelection({ x: 100, y: 20 });
+
+      const { tools } = await openReady({ aspectRatio: '1:1' });
+
+      tool(tools, 'Flip vertical').click();
+
+      expect(cropper.image.$setTransform).toHaveBeenCalledExactlyOnceWith([0.5, 0, 0, -0.5, -300, -200]);
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(100, 80, 300, 300, 1, true);
+    });
+
+    test('mirrors a turned image with its zoom and translation', async () => {
+      cropper.image = new FakeCropperImage([0, 0.5, -0.5, 0, -280, -190]);
+
+      const { tools } = await openReady({}, { rect: { x: 0, y: 0, width: 10, height: 10 }, aspectRatio: null, rotate: 90 });
+
+      cropper.image.$setTransform.mockClear();
+      cropper.image.transform = [0, 0.5, -0.5, 0, -280, -190];
+      tool(tools, 'Flip horizontal').click();
+
+      expect(cropper.image.$setTransform).toHaveBeenCalledExactlyOnceWith([0, 0.5, 0.5, 0, -280, -190]);
+    });
+
+    test('keeps the orientation and the selection when Cropper.js refuses the transform', async () => {
+      cropper.image = new FakeCropperImage().refuse();
+
+      const { apply, outcome, tools } = await openReady();
+
+      TOOLS.slice(2, 6).forEach((title) => tool(tools, title).click());
+      apply.click();
+      await flush();
+
+      expect(cropper.selection.$change, 'The selection stays.').not.toHaveBeenCalled();
+      expect(outcome.value, 'The state describes the shown image.').toEqual({
+        rect: { x: 300, y: 100, width: 600, height: 600 },
+        aspectRatio: null,
+      });
+    });
+
+    test('posts the orientation with a rectangle of the turned image', async () => {
+      cropper.image = new FakeCropperImage(WIDE, 1600, 800);
+
+      const { apply, outcome, tools } = await openReady();
+
+      tool(tools, 'Rotate right').click();
+      apply.click();
+      await flush();
+
+      expect(outcome.value).toEqual({
+        rect: { x: 80, y: 160, width: 640, height: 1280 },
+        aspectRatio: null,
+        rotate: 90,
+        flipX: false,
+        flipY: false,
+      });
+    });
+
+    test('posts two mirrors as a half turn', async () => {
+      const { apply, outcome, tools } = await openReady();
+
+      tool(tools, 'Flip horizontal').click();
+      tool(tools, 'Flip vertical').click();
+      apply.click();
+      await flush();
+
+      expect(cropper.image.transform, 'Shown upside down.').toEqual([-0.5, 0, 0, -0.5, -300, -200]);
+      expect(outcome.value).toEqual({
+        rect: { x: 300, y: 100, width: 600, height: 600 },
+        aspectRatio: null,
+        rotate: 180,
+        flipX: false,
+        flipY: false,
+      });
+    });
+
+    test('posts no orientation once the image is upright again', async () => {
+      const { apply, outcome, tools } = await openReady();
+
+      tool(tools, 'Rotate right').click();
+      tool(tools, 'Rotate left').click();
+      tool(tools, 'Flip vertical').click();
+      tool(tools, 'Flip vertical').click();
+      apply.click();
+      await flush();
+
+      expect(Object.keys(outcome.value)).toEqual(['rect', 'aspectRatio']);
+    });
+
+    test('shows a stored orientation before restoring its rectangle', async () => {
+      cropper.image = new FakeCropperImage(WIDE, 1600, 800);
+
+      const { apply, outcome } = await openReady(
+        { aspectRatios: ['free', '1:1'] },
+        { rect: { x: 100, y: 200, width: 400, height: 400 }, aspectRatio: 1, rotate: 270, flipX: true, flipY: false },
+      );
+
+      expect(cropper.image.$setTransform).toHaveBeenCalledExactlyOnceWith([0, 0.25, 0.25, 0, -500, -200]);
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(225, 50, 100, 100, 1, true);
+
+      apply.click();
+      await flush();
+
+      expect(outcome.value, 'Apply keeps the stored orientation.').toEqual({
+        rect: { x: 100, y: 200, width: 400, height: 400 },
+        aspectRatio: 1,
+        rotate: 270,
+        flipX: true,
+        flipY: false,
+      });
+    });
+
+    test('fits a stored half turn into the canvas without swapping its sides', async () => {
+      cropper.image = new FakeCropperImage(WIDE, 1600, 800);
+
+      await openReady({}, { rect: { x: 0, y: 0, width: 800, height: 400 }, aspectRatio: null, rotate: 180 });
+
+      expect(cropper.image.$setTransform).toHaveBeenCalledExactlyOnceWith([-0.375, 0, 0, -0.375, -500, -200]);
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(0, 50, 300, 150, NaN, true);
+    });
+
+    test('skips the stored rectangle when Cropper.js refuses the stored orientation', async () => {
+      cropper.image = new FakeCropperImage().refuse();
+
+      const { apply, outcome } = await openReady({}, {
+        rect: { x: 0, y: 0, width: 10, height: 10 },
+        aspectRatio: null,
+        rotate: 90,
+      });
+
+      expect(cropper.selection.$change, 'The rectangle belongs to another orientation.').not.toHaveBeenCalled();
+
+      apply.click();
+      await flush();
+
+      expect(Object.keys(outcome.value), 'The state describes the shown image.').toEqual(['rect', 'aspectRatio']);
+    });
+
+    test('keeps the transform of an upright stored crop', async () => {
+      await openReady({}, { rect: { x: 300, y: 100, width: 600, height: 600 }, aspectRatio: null });
+
+      expect(cropper.image.$setTransform).not.toHaveBeenCalled();
+      expect(cropper.selection.$change).toHaveBeenCalledExactlyOnceWith(150, 50, 300, 300, NaN, true);
+    });
+  });
+
   describe('dialog', () => {
     test('renders the dialog structure and opens it modally', async () => {
       const editor = await openEditor({ aspectRatios: ['free', '16:9'] });
@@ -448,7 +889,7 @@ describe('filepond-cropper', () => {
 
       expect(cancel.textContent, 'Default cancel label.').toBe('Cancel');
       expect(apply.textContent, 'Default apply label.').toBe('Apply');
-      expect(tools.map((tool) => tool.title), 'Default tool labels.').toEqual(['Zoom out', 'Zoom in', 'Reset']);
+      expect(tools.map((button) => button.title), 'Default tool labels.').toEqual(TOOLS);
       expect(ratios.map((ratio) => ratio.textContent), 'Default presets.').toEqual([
         'Free',
         '1:1',
@@ -471,15 +912,42 @@ describe('filepond-cropper', () => {
     });
 
     test('renders icon tools with accessible labels', async () => {
-      const { tools } = await openEditor({ labels: { reset: 'R', zoomIn: 'In', zoomOut: 'Out' } });
+      const { tools } = await openEditor({
+        labels: {
+          flipHorizontal: 'FH',
+          flipVertical: 'FV',
+          reset: 'R',
+          rotateLeft: 'RL',
+          rotateRight: 'RR',
+          zoomIn: 'In',
+          zoomOut: 'Out',
+        },
+      });
 
       expect(
-        tools.map((tool) => [tool.tagName, tool.type, tool.title, tool.getAttribute('aria-label'), tool.innerHTML]),
+        tools.map((button) => [
+          button.tagName,
+          button.type,
+          button.title,
+          button.getAttribute('aria-label'),
+          button.innerHTML,
+        ]),
       ).toEqual([
         ['BUTTON', 'button', 'Out', 'Out', ICONS.zoomOut],
         ['BUTTON', 'button', 'In', 'In', ICONS.zoomIn],
+        ['BUTTON', 'button', 'RL', 'RL', ICONS.rotateLeft],
+        ['BUTTON', 'button', 'RR', 'RR', ICONS.rotateRight],
+        ['BUTTON', 'button', 'FH', 'FH', ICONS.flipHorizontal],
+        ['BUTTON', 'button', 'FV', 'FV', ICONS.flipVertical],
         ['BUTTON', 'button', 'R', 'R', ICONS.reset],
       ]);
+    });
+
+    test('omits the rotate and flip buttons when rotateFlip is false', async () => {
+      const { dialog, tools } = await openEditor({ rotateFlip: false });
+
+      expect(tools.map((button) => button.title), 'Only zoom and reset tools.').toEqual(['Zoom out', 'Zoom in', 'Reset']);
+      expect(dialog.querySelectorAll('svg').length, 'Only three icons.').toBe(3);
     });
 
     test('renders text buttons without icon attributes', async () => {
@@ -828,7 +1296,7 @@ describe('filepond-cropper', () => {
       );
 
       loadImage(image);
-      tools[2].click();
+      tool(tools, 'Reset').click();
       await flush();
 
       expect(outcome).toEqual({ settled: true, value: null });

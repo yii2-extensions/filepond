@@ -4,24 +4,32 @@ declare(strict_types=1);
 
 namespace yii2\extensions\filepond\file;
 
+use Closure;
 use GdImage;
 use InvalidArgumentException;
 use RuntimeException;
 use yii\helpers\FileHelper;
 use yii2\extensions\filepond\exception\Message;
 
+use function array_key_exists;
 use function fclose;
 use function fwrite;
+use function imagecolorat;
+use function imagecolortransparent;
 use function imageflip;
 use function imagegif;
+use function imageistruecolor;
 use function imagejpeg;
+use function imagepalettecopy;
 use function imagepng;
 use function imagesavealpha;
+use function imagesetpixel;
 use function imagesx;
 use function imagesy;
 use function in_array;
 use function intdiv;
 use function is_array;
+use function is_bool;
 use function is_float;
 use function is_infinite;
 use function is_int;
@@ -33,19 +41,37 @@ use function pathinfo;
 use function round;
 
 /**
- * Applies the crop rectangle stored by the Cropper.js editor to an image on the server with GD.
+ * Applies the crop state stored by the Cropper.js editor to an image on the server with GD.
  *
  * The browser posts the original image with its crop state, and the server produces the cropped file from
- * `metadata.crop.rect`, for encoded payloads and multipart uploads alike. JPEG orientation metadata is honored before
- * cropping when the `exif` extension is available, matching the orientation the editor displayed. Source byte, axis, and pixel limits
- * are required; configure them from the application's processing budget. They do not impose a hard process-memory cap.
+ * `metadata.crop`, for encoded payloads and multipart uploads alike. The state describes the image as the editor showed
+ * it: the posted image with its JPEG EXIF orientation applied (honored when the `exif` extension is available, as
+ * browsers do), mirrored left to right when `flipX` is `true`, then top to bottom when `flipY` is `true`, then rotated
+ * clockwise by `rotate` degrees, one of `0`, `90`, `180`, or `270`. `rect` is in pixels of that image, and the crop is
+ * taken last. Missing `rotate`, `flipX`, and `flipY` keys mean no rotation and no mirror. Mirrors and right-angle
+ * rotations copy pixels exactly, keep the alpha channel, and keep palette images, such as GIF, on their palette and
+ * transparent color. Source byte, axis, and pixel limits are required; configure them from the application's processing
+ * budget. They do not impose a hard process-memory cap.
  */
 final readonly class ImageCropper
 {
     /**
-     * EXIF orientations that mirror the image horizontally before rotating.
+     * Whether to mirror the image left to right first, and the clockwise rotation in degrees applied after it, for
+     * each EXIF orientation other than `1`.
      */
-    private const array FLIPPED_ORIENTATIONS = [2, 4, 5, 7];
+    private const array EXIF_TRANSFORMS = [
+        2 => [true, 0],
+        3 => [false, 180],
+        4 => [true, 180],
+        5 => [true, 270],
+        6 => [false, 90],
+        7 => [true, 90],
+        8 => [false, 270],
+    ];
+    /**
+     * Transform that neither mirrors nor rotates the image.
+     */
+    private const array IDENTITY = [false, 0];
     /**
      * Extension given to the output file for each encodable MIME type; other types are encoded as PNG.
      */
@@ -56,10 +82,9 @@ final readonly class ImageCropper
         'image/webp' => 'webp',
     ];
     /**
-     * Counterclockwise rotation angle, in degrees, for each EXIF orientation that rotates the image, applied after
-     * the horizontal mirror of {@see FLIPPED_ORIENTATIONS}.
+     * Clockwise rotations, in degrees, that the `rotate` key of a crop state may hold.
      */
-    private const array ROTATION_ANGLES = [3 => 180, 4 => 180, 5 => 90, 6 => -90, 7 => -90, 8 => 90];
+    private const array ROTATIONS = [0, 90, 180, 270];
 
     /**
      * Creates a cropper with the source processing limits and output quality.
@@ -100,26 +125,36 @@ final readonly class ImageCropper
     }
 
     /**
-     * Returns a copy of the file cropped to its {@see EncodedFile::getCropRectangle()} rectangle.
+     * Returns a copy of the file mirrored, rotated, and cropped as its crop state describes.
      *
-     * The rectangle is intersected with the image bounds, keeping at least the nearest edge pixel when they do not
-     * overlap. When that changes the rectangle and the crop state carries a positive `aspectRatio`, the fixed preset of
-     * the editor as width divided by height, the intersection is reduced to the largest rectangle with that ratio, to
-     * the nearest pixel, centered on it, so the crop keeps the ratio; a rectangle inside the image is used as posted.
-     * GIF, JPEG, PNG, and WebP keep their format; other formats, such as BMP, are encoded as PNG and the copy receives
-     * the `image/png` type and a `.png` extension. Files without a rectangle are returned unchanged.
+     * The image takes its EXIF orientation and the state's flips and rotation, then the
+     * {@see EncodedFile::getCropRectangle()} rectangle, expressed in pixels of the transformed image, is intersected
+     * with its bounds, keeping at least the nearest edge pixel when they do not overlap. When that changes the
+     * rectangle and the crop state carries a positive `aspectRatio`, the fixed preset of the editor as width divided by
+     * height, the intersection is reduced to the largest rectangle with that ratio, to the nearest pixel, centered on
+     * it, so the crop keeps the ratio; a rectangle inside the image is used as posted. GIF, JPEG, PNG, and WebP keep
+     * their format; other formats, such as BMP, are encoded as PNG and the copy receives the `image/png` type and a
+     * `.png` extension. Palette images keep their palette and transparent color. GD decodes the first frame of an
+     * animated GIF only, so the copy is a still image of that frame.
+     *
+     * Files without a rectangle are returned unchanged without decoding, also when their state carries a rotation or
+     * flips, which apply only together with a rectangle. A state whose `rotate` is not one of `0`, `90`, `180`, or
+     * `270`, as an integer, or whose `flipX` or `flipY` is not a boolean, is malformed and ignored as a whole, like a
+     * malformed rectangle: the file is returned unchanged, so its rectangle is never applied to an image in another
+     * orientation.
      *
      * @param EncodedFile $file Image file carrying crop metadata.
      *
-     * @throws RuntimeException if the source exceeds a processing limit or cannot be decoded or encoded.
+     * @throws RuntimeException if the source exceeds a processing limit or cannot be decoded, rotated, or encoded.
      *
-     * @return EncodedFile Cropped copy, or the same instance when no crop rectangle is present.
+     * @return EncodedFile Cropped copy, or the same instance when no valid crop state is present.
      */
     public function crop(EncodedFile $file): EncodedFile
     {
         $rect = $file->getCropRectangle();
+        $transform = self::transform($file->metadata['crop'] ?? null);
 
-        if ($rect === null) {
+        if ($rect === null || $transform === null) {
             return $file;
         }
 
@@ -137,7 +172,11 @@ final readonly class ImageCropper
 
         $mimeType = $file->getMimeType();
 
-        $image = $this->applyOrientation($image, $file->getData(), $mimeType);
+        $image = self::orient(
+            $image,
+            self::compose(self::exifTransform($file->getData(), $mimeType), $transform),
+            $file->name,
+        );
 
         $width = imagesx($image);
         $height = imagesy($image);
@@ -157,7 +196,14 @@ final readonly class ImageCropper
             $bounds = self::fitAspectRatio($bounds, $aspectRatio);
         }
 
-        $cropped = imagecrop($image, $bounds);
+        $cropped = imageistruecolor($image)
+            ? imagecrop($image, $bounds)
+            : self::repaint(
+                $image,
+                $bounds['width'],
+                $bounds['height'],
+                static fn(int $x, int $y): array => [$bounds['x'] + $x, $bounds['y'] + $y],
+            );
 
         if ($cropped === false) {
             throw new RuntimeException(
@@ -175,47 +221,6 @@ final readonly class ImageCropper
             $outputType,
             self::outputName($file, $outputType, $extension),
         );
-    }
-
-    /**
-     * Rotates and flips the image according to its EXIF orientation tag.
-     *
-     * @param GdImage $image Decoded image.
-     * @param string $data Original binary content, used to read the EXIF orientation.
-     * @param string $mimeType MIME type detected from the content.
-     *
-     * @return GdImage Oriented image, or the same instance when no correction applies.
-     */
-    private function applyOrientation(GdImage $image, string $data, string $mimeType): GdImage
-    {
-        if ($mimeType !== 'image/jpeg' || !function_exists('exif_read_data')) {
-            return $image;
-        }
-
-        // A memory stream keeps EXIF reading independent of `allow_url_fopen`, which disables `data://` URLs.
-        $stream = fopen('php://memory', 'r+b');
-
-        if ($stream === false) {
-            return $image;
-        }
-
-        fwrite($stream, $data);
-
-        $exif = @exif_read_data($stream);
-
-        fclose($stream);
-
-        $orientation = is_array($exif) ? ($exif['Orientation'] ?? null) : null;
-
-        if (in_array($orientation, self::FLIPPED_ORIENTATIONS, true)) {
-            imageflip($image, IMG_FLIP_HORIZONTAL);
-        }
-
-        $angle = is_int($orientation) ? (self::ROTATION_ANGLES[$orientation] ?? 0) : 0;
-        // Right-angle rotations never expose the background color. @infection-ignore-all
-        $rotated = imagerotate($image, $angle, 0);
-
-        return $rotated === false ? $image : $rotated;
     }
 
     /**
@@ -298,6 +303,29 @@ final readonly class ImageCropper
     }
 
     /**
+     * Returns the single transform equal to applying one transform and then another.
+     *
+     * Each transform mirrors the image left to right first when its flag is set, then rotates it clockwise. A mirror
+     * applied after a rotation equals the mirror applied first followed by the opposite rotation, so the second mirror
+     * moves in front of the first rotation by reversing it.
+     *
+     * @param array{bool, int} $first Transform applied first, such as the EXIF orientation.
+     * @param array{bool, int} $then Transform applied next, such as the crop state's flips and rotation.
+     *
+     * @return array{bool, int} Whether to mirror left to right first, and the clockwise rotation in degrees after it.
+     */
+    private static function compose(array $first, array $then): array
+    {
+        [$mirrorFirst, $rotationFirst] = $first;
+        [$mirrorThen, $rotationThen] = $then;
+
+        return [
+            $mirrorFirst !== $mirrorThen,
+            ($rotationThen + ($mirrorThen ? 360 - $rotationFirst : $rotationFirst)) % 360,
+        ];
+    }
+
+    /**
      * Encodes the image as GIF, JPEG, or WebP when the MIME type requests it, and as PNG otherwise.
      *
      * @param GdImage $image Image to encode.
@@ -345,12 +373,47 @@ final readonly class ImageCropper
     }
 
     /**
+     * Returns the transform of the EXIF orientation tag of a JPEG image.
+     *
+     * @param string $data Original binary content, used to read the EXIF orientation.
+     * @param string $mimeType MIME type detected from the content.
+     *
+     * @return array{bool, int} Whether to mirror left to right first, and the clockwise rotation in degrees after it;
+     * no transform for other formats, a missing or unknown tag, or when the `exif` extension is not available.
+     */
+    private static function exifTransform(string $data, string $mimeType): array
+    {
+        if ($mimeType !== 'image/jpeg' || !function_exists('exif_read_data')) {
+            return self::IDENTITY;
+        }
+
+        // A memory stream keeps EXIF reading independent of `allow_url_fopen`, which disables `data://` URLs.
+        $stream = fopen('php://memory', 'r+b');
+
+        if ($stream === false) {
+            return self::IDENTITY;
+        }
+
+        fwrite($stream, $data);
+
+        $exif = @exif_read_data($stream);
+
+        fclose($stream);
+
+        $orientation = is_array($exif) ? ($exif['Orientation'] ?? null) : null;
+
+        return is_int($orientation)
+            ? self::EXIF_TRANSFORMS[$orientation] ?? self::IDENTITY
+            : self::IDENTITY;
+    }
+
+    /**
      * Reduces a rectangle to the largest rectangle with the aspect ratio, to the nearest pixel, centered on it.
      *
-     * @param array{x: int, y: int, width: int, height: int} $bounds Rectangle inside the image.
+     * @param array{x: int, y: int, width: int<1, max>, height: int<1, max>} $bounds Rectangle inside the image.
      * @param float $aspectRatio Width divided by height.
      *
-     * @return array{x: int, y: int, width: int, height: int} Rectangle of at least one pixel.
+     * @return array{x: int, y: int, width: int<1, max>, height: int<1, max>} Rectangle of at least one pixel.
      */
     private static function fitAspectRatio(array $bounds, float $aspectRatio): array
     {
@@ -363,6 +426,70 @@ final readonly class ImageCropper
             'width' => $width,
             'height' => $height,
         ];
+    }
+
+    /**
+     * Mirrors the image left to right when requested, then rotates it clockwise, with exact pixel copies.
+     *
+     * Mirrors and a half turn, which mirrors the image in both directions, change the image in place. A quarter turn of
+     * a true color image uses GD's exact right-angle rotation, which keeps the alpha channel; a palette image is turned
+     * by {@see repaint()}, because GD's rotation converts it to true color and the GIF encoder would then reduce the
+     * colors again.
+     *
+     * @param GdImage $image Decoded image.
+     * @param array{bool, int} $transform Whether to mirror left to right first, and the clockwise rotation in degrees.
+     * @param string $name Client file name, used in error messages.
+     *
+     * @throws RuntimeException if GD cannot create the turned image.
+     *
+     * @return GdImage Transformed image, which may be the same instance.
+     */
+    private static function orient(GdImage $image, array $transform, string $name): GdImage
+    {
+        [$mirror, $rotation] = $transform;
+
+        if ($mirror) {
+            imageflip($image, IMG_FLIP_HORIZONTAL);
+        }
+
+        if ($rotation === 180) {
+            imageflip($image, IMG_FLIP_BOTH);
+        }
+
+        if ($rotation !== 90 && $rotation !== 270) {
+            return $image;
+        }
+
+        $width = imagesx($image);
+        $height = imagesy($image);
+
+        // Right-angle rotations never expose the background color. @infection-ignore-all
+        $background = 0;
+
+        // GD rotates counterclockwise; each pixel of the turned palette image copies the pixel it came from.
+        $turned = match (true) {
+            imageistruecolor($image) => imagerotate($image, 360 - $rotation, $background),
+            $rotation === 90 => self::repaint(
+                $image,
+                $height,
+                $width,
+                static fn(int $x, int $y): array => [$y, $height - 1 - $x],
+            ),
+            default => self::repaint(
+                $image,
+                $height,
+                $width,
+                static fn(int $x, int $y): array => [$width - 1 - $y, $x],
+            ),
+        };
+
+        if ($turned === false) {
+            throw new RuntimeException(
+                Message::IMAGE_ROTATE_FAILED->getMessage($name),
+            );
+        }
+
+        return $turned;
     }
 
     /**
@@ -381,5 +508,79 @@ final readonly class ImageCropper
         }
 
         return pathinfo($file->name, PATHINFO_FILENAME) . ".{$extension}";
+    }
+
+    /**
+     * Creates a palette image with the colors and transparent color of a palette image, copying one of its pixels into
+     * each new pixel.
+     *
+     * GD's own crop of a palette image keeps neither the transparent color nor the colors of transparent pixels with
+     * some libgd releases, and its rotation converts the image to true color, so palette images are copied pixel by
+     * pixel instead.
+     *
+     * @param GdImage $image Palette image.
+     * @param int<1, max> $width Width of the new image.
+     * @param int<1, max> $height Height of the new image.
+     * @param Closure(int, int): array{int, int} $source Returns the coordinates of the pixel of `$image` that the new
+     * pixel at the given coordinates copies.
+     *
+     * @return false|GdImage New image, or `false` when GD cannot create it.
+     */
+    private static function repaint(GdImage $image, int $width, int $height, Closure $source): GdImage|false
+    {
+        $painted = imagecreate($width, $height);
+
+        if ($painted === false) {
+            return false;
+        }
+
+        imagepalettecopy($painted, $image);
+
+        $transparent = imagecolortransparent($image);
+
+        for ($y = 0; $y < $height; $y++) {
+            for ($x = 0; $x < $width; $x++) {
+                $color = imagecolorat($image, ...$source($x, $y));
+
+                // `imagecolorat()` returns `false` only for a pixel outside the image, which `$source` never returns.
+                imagesetpixel($painted, $x, $y, is_int($color) ? $color : $transparent);
+            }
+        }
+
+        imagecolortransparent($painted, $transparent);
+
+        return $painted;
+    }
+
+    /**
+     * Returns the flips and rotation of a crop state as one transform.
+     *
+     * A missing `rotate`, `flipX`, or `flipY` key means no rotation or mirror. A vertical mirror equals a mirror left
+     * to right followed by a half turn, so it is folded into the rotation.
+     *
+     * @param mixed $crop Crop state from the file metadata.
+     *
+     * @return array{bool, int}|null Whether to mirror left to right first, and the clockwise rotation in degrees after
+     * it, or `null` when the state is not an array, `rotate` is not one of `0`, `90`, `180`, or `270`, as an integer,
+     * or `flipX` or `flipY` is not a boolean.
+     */
+    private static function transform(mixed $crop): array|null
+    {
+        if (!is_array($crop)) {
+            return null;
+        }
+
+        $rotate = array_key_exists('rotate', $crop) ? $crop['rotate'] : 0;
+        $flipX = array_key_exists('flipX', $crop) ? $crop['flipX'] : false;
+        $flipY = array_key_exists('flipY', $crop) ? $crop['flipY'] : false;
+
+        if (!in_array($rotate, self::ROTATIONS, true) || !is_bool($flipX) || !is_bool($flipY)) {
+            return null;
+        }
+
+        return [
+            $flipX !== $flipY,
+            ($rotate + ($flipY ? 180 : 0)) % 360,
+        ];
     }
 }

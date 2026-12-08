@@ -64,10 +64,12 @@ a Content Security Policy it needs `worker-src blob:`, or `workersUrl` pointing 
   by a supported extension name, merged last; JavaScript callbacks use `yii\web\JsExpression`. An unsupported name
   throws in the browser, not in PHP.
 - `crop` enables the Cropper.js editor, opened from the edit button of an image preview; `cropAspectRatio` sets the
-  initial preset and `cropper` the presets, labels, and Cropper.js options. Both require `crop`. The editor only records
-  a rectangle; the server crops with `file\ImageCropper`. `imageTransform` re-encodes every image in the browser, so the
-  server then receives the transformed file without its original EXIF data; a changed format also changes the extension
-  of the posted name (`photo.png` to `photo.webp`), so list the output format in the server rule.
+  initial preset and `cropper` the presets, labels, and Cropper.js options. Both require `crop`. The editor offers
+  rotate left/right and flip horizontal/vertical buttons unless `cropRotateFlip` is `false`. It only records a crop
+  state, `{rect, aspectRatio}` plus `rotate`, `flipX`, and `flipY` after a rotation or flip; the server crops with
+  `file\ImageCropper`. `imageTransform` re-encodes every image in the browser, so the server then receives the
+  transformed file without its original EXIF data; a changed format also changes the extension of the posted name
+  (`photo.png` to `photo.webp`), so list the output format in the server rule.
 - `locale` overrides FilePond 5 locale keys, for example `descriptionBrowseDrop`, over the bundled locale that follows
   `Yii::$app->language` (25 upstream locales plus `ru-ru` and `hy-am`, `en-gb` otherwise). The `yii.filepond` category
   does not translate FilePond texts; set app-wide overrides with
@@ -136,6 +138,11 @@ These look like bugs and are package contracts; do not "fix" them in package or 
   outside the image is clamped to at least one edge pixel; a clamped rectangle whose crop carries an `aspectRatio` is
   reduced to the largest centered rectangle with that ratio, while a rectangle inside the image is used as posted.
   Formats other than GIF, JPEG, PNG and WebP are re-encoded as PNG with a `.png` name.
+- `rect` is in pixels of the image as the editor showed it: `ImageCropper` applies the JPEG EXIF orientation, then
+  `flipX` (left to right), then `flipY` (top to bottom), then `rotate` (clockwise), and crops last. Do not apply
+  `getCropRectangle()` to the unrotated file with another library. Flips and rotation without a rectangle, or a state
+  whose `rotate` is not `0`/`90`/`180`/`270` or whose flips are not booleans, leave the file unchanged. An animated GIF
+  is saved as a still image of its first frame.
 - A file named `.pdf` whose browser-reported type is not `application/pdf` gets no PDF preview, and a browser whose
   `navigator.pdfViewerEnabled` is not `true` (mobile browsers, a viewer turned off) or a policy that refuses `blob:`
   frames leaves every chosen PDF as a plain entry. The preview frame is not sandboxed and not in the tab order.
@@ -153,6 +160,6 @@ only when overriding the bundle (`minified`), resolving or loading the bundled l
 
 Check the rendered `yii2FilePond.create()` configuration (its `extensions`, `cropper` and `pdfPreview`), not just the
 preview. Verify an empty/invalid submission writes nothing and a valid request reaches the expected storage path. For
-crop changes, inspect saved image dimensions with and without a crop, in the submission mode the form uses. Run the
-application's applicable checks and report skipped checks or missing dependencies. Preserve the project's access rules
-and CSRF handling while integrating the form.
+crop changes, inspect saved image dimensions with and without a crop, and after a quarter turn, in the submission mode
+the form uses. Run the application's applicable checks and report skipped checks or missing dependencies. Preserve the
+project's access rules and CSRF handling while integrating the form.

@@ -148,6 +148,12 @@
   border-color: var(--yii2-filepond-cropper-accent);
 }
 
+.yii2-filepond-cropper__tool:disabled {
+  border-color: transparent;
+  cursor: default;
+  opacity: 0.5;
+}
+
 .yii2-filepond-cropper__tool:focus-visible,
 .yii2-filepond-cropper__ratio:focus-visible,
 .yii2-filepond-cropper__button:focus-visible {

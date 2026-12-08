@@ -35,9 +35,11 @@ echo FilePond::widget(
 );
 ```
 
-The edit button of the image preview opens the Cropper.js editor with a single square preset. The image is posted
-unchanged, and the rectangle is posted in the hidden `avatar_crop` input as JSON; the server applies it with
-`ImageCropper`, as shown in [multipart upload with crop](#multipart-upload-with-crop).
+The edit button of the image preview opens the Cropper.js editor with a single square preset. Its rotate and flip
+buttons turn and mirror the image while the selection stays square. The image is posted unchanged, and the crop state,
+the rectangle plus any rotation and flips, is posted in the hidden `avatar_crop` input as JSON; the server applies it
+with `ImageCropper`, as shown in [multipart upload with crop](#multipart-upload-with-crop). Add
+`'cropRotateFlip' => false` to offer the square crop without rotate and flip buttons.
 
 In an active form, pass the same options without `name` to the field:
 `$form->field($model, 'avatar')->widget(FilePond::class, [...])`. The crop input is then named after the attribute, such
@@ -277,9 +279,9 @@ if ($model->validate()) {
 }
 ```
 
-`EncodedFile::fromUploadedFiles()` reads each upload and attaches the crop whose client name and byte size match it, so
-the saved `photo.png` is 300x300 pixels. Uploads without a crop entry are saved unchanged. Configure the three positive
-`ImageCropper` limits from the application's measured processing budget; see
+`EncodedFile::fromUploadedFiles()` reads each upload and attaches the crop listed at the same position in the crop
+input, so the saved `photo.png` is 300x300 pixels. Uploads whose crop is `null` are saved unchanged. Configure the three
+positive `ImageCropper` limits from the application's measured processing budget; see
 [image processing limits](uploads.md#image-processing-limits).
 
 ## Encoded uploads with kept files
