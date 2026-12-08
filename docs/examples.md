@@ -88,7 +88,7 @@ echo FilePond::widget(
 ```
 
 The stored file is listed with its poster image. While it stays in the list, the form posts its `value`, `logo.svg`, as
-a plain string in place of a file. In single-file mode a file the user chooses or drops replaces the kept file.
+a plain string in place of a file. In single-file mode a file the user chooses, drops, or pastes replaces the kept file.
 Authorize kept values on the server; see [update forms](uploads.md#update-forms-and-kept-files).
 
 ## Multiple files with limits
@@ -137,6 +137,27 @@ Each chosen PDF opens in the browser's built-in viewer inside its entry, 400 pix
 local file that is revoked when the entry goes away. Browsers without an inline PDF viewer, such as mobile browsers,
 list the plain entry. To preview a stored document on an update form, give its seeded entry a `pdf` URL; see
 [PDF preview](configuration.md#pdf-preview), which also lists the Content Security Policy the frame needs.
+
+## Screenshots pasted from the clipboard
+
+```php
+use yii2\extensions\filepond\FilePond;
+
+echo FilePond::widget(
+    [
+        'name' => 'screenshots',
+        'acceptedFileTypes' => ['image/png', 'image/jpeg', 'image/webp'],
+        'locale' => ['descriptionBrowseDrop' => 'Drop or paste screenshots here, or [browse]'],
+        'maxFiles' => 5,
+        'multiple' => true,
+    ],
+);
+```
+
+Pasting is on by default: click the widget, or move to its browse button with Tab, and press Ctrl+V (Cmd+V on macOS) to
+add the image on the clipboard, which Chromium names `image.png`. Only the focused widget receives it, and text pasted
+into other fields is not affected. The `locale` override tells the user, because the bundled drop label does not mention
+pasting. Add `'paste' => false` to turn it off; see [pasting files](configuration.md#pasting-files).
 
 ## Image transform and resolution
 
@@ -222,9 +243,10 @@ yii2FilePond.create("attachment-3", { extensions: { FileSizeValidator: { maxSize
 ```
 
 `create()` wraps a bare file input in a `<file-pond class="filepond">` element. Its configuration is the object the
-widget renders: `extensions`, `cropper`, `pdfPreview`, `encoded`, `entries`, `locale`, `noAttribution` and `workersUrl`.
-The widget fills `locale` and the editor labels from the application language; a direct call gets the English defaults
-unless it passes them. Copy the configuration from a rendered widget when the inputs must match one.
+widget renders: `extensions`, `cropper`, `pdfPreview`, `encoded`, `entries`, `locale`, `noAttribution`, `paste` and
+`workersUrl`. The widget fills `locale` and the editor labels from the application language; a direct call gets the
+English defaults unless it passes them. Pasting is on unless `paste` is `false`, as in the widget. Copy the
+configuration from a rendered widget when the inputs must match one.
 
 ## Multipart upload with crop
 

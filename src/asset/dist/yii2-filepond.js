@@ -282,8 +282,8 @@
     FAILED: 3,
     HALTED: 4
   };
-  function $(v18) {
-    const { log: g12 = void 0 } = v18 ?? {}, { on: C17, pub: f17 } = o2(), s23 = [], i21 = /* @__PURE__ */ new Map();
+  function $(v19) {
+    const { log: g12 = void 0 } = v19 ?? {}, { on: C17, pub: f17 } = o2(), s23 = [], i21 = /* @__PURE__ */ new Map();
     function F14(t24) {
       return t24.state === o4.QUEUED || t24.state === o4.ACTIVE;
     }
@@ -450,7 +450,7 @@
 
   // node_modules/filepond/esm/core/extensionManager.js
   function Z(A20) {
-    const { entryTree: c25 } = A20, { on: l29, pub: p25 } = o2(), a25 = [], { insertEntries: v18, replaceEntry: C17, updateEntry: j16, removeEntries: q12 } = c25, x16 = $({ log: void 0 }), u23 = {
+    const { entryTree: c25 } = A20, { on: l29, pub: p25 } = o2(), a25 = [], { insertEntries: v19, replaceEntry: C17, updateEntry: j16, removeEntries: q12 } = c25, x16 = $({ log: void 0 }), u23 = {
       extension: {}
     };
     function S18(n22, s23) {
@@ -514,7 +514,7 @@
         },
         getEntries: () => c25.entries,
         // manipulating entry list
-        insertEntries: v18,
+        insertEntries: v19,
         removeEntries: q12,
         replaceEntry: C17,
         updateEntry: j16
@@ -1069,7 +1069,7 @@
     const y16 = u6(f17);
     if (y16 !== v2 && y16 !== _)
       return f17;
-    var s23 = /* @__PURE__ */ new Map(), w17 = p5(f17), m19 = ue(0), N13 = I4, v18 = (t24) => {
+    var s23 = /* @__PURE__ */ new Map(), w17 = p5(f17), m19 = ue(0), N13 = I4, v19 = (t24) => {
       if (I4 === N13)
         return t24();
       var e22 = n3, r24 = I4;
@@ -1087,7 +1087,7 @@
         defineProperty(t24, e22, r24) {
           (!("value" in r24) || r24.configurable === false || r24.enumerable === false || r24.writable === false) && v3();
           var n22 = s23.get(e22);
-          return n22 === void 0 ? v18(() => {
+          return n22 === void 0 ? v19(() => {
             var i21 = ue(r24.value);
             return s23.set(e22, i21), i21;
           }) : X(n22, r24.value, true), true;
@@ -1096,7 +1096,7 @@
           var r24 = s23.get(e22);
           if (r24 === void 0) {
             if (e22 in t24) {
-              const n22 = v18(() => ue(L2));
+              const n22 = v19(() => ue(L2));
               s23.set(e22, n22), oe(m19);
             }
           } else
@@ -1107,7 +1107,7 @@
           if (e22 === B2)
             return f17;
           var n22 = s23.get(e22), i21 = e22 in t24;
-          if (n22 === void 0 && (!i21 || s4(t24, e22)?.writable) && (n22 = v18(() => {
+          if (n22 === void 0 && (!i21 || s4(t24, e22)?.writable) && (n22 = v19(() => {
             var o32 = b7(i21 ? t24[e22] : L2), c25 = ue(o32);
             return c25;
           }), s23.set(e22, n22)), n22 !== void 0) {
@@ -1140,7 +1140,7 @@
             return true;
           var r24 = s23.get(e22), n22 = r24 !== void 0 && r24.v !== L2 || Reflect.has(t24, e22);
           if (r24 !== void 0 || E3 !== null && (!n22 || s4(t24, e22)?.writable)) {
-            r24 === void 0 && (r24 = v18(() => {
+            r24 === void 0 && (r24 = v19(() => {
               var a25 = n22 ? b7(t24[e22]) : L2, o32 = ue(a25);
               return o32;
             }), s23.set(e22, r24));
@@ -1156,13 +1156,13 @@
             for (var o32 = r24; o32 < /** @type {Source<number>} */
             i21.v; o32 += 1) {
               var c25 = s23.get(o32 + "");
-              c25 !== void 0 ? X(c25, L2) : o32 in t24 && (c25 = v18(() => ue(L2)), s23.set(o32 + "", c25));
+              c25 !== void 0 ? X(c25, L2) : o32 in t24 && (c25 = v19(() => ue(L2)), s23.set(o32 + "", c25));
             }
           if (i21 === void 0)
-            (!a25 || s4(t24, e22)?.writable) && (i21 = v18(() => ue(void 0)), X(i21, b7(r24)), s23.set(e22, i21));
+            (!a25 || s4(t24, e22)?.writable) && (i21 = v19(() => ue(void 0)), X(i21, b7(r24)), s23.set(e22, i21));
           else {
             a25 = i21.v !== L2;
-            var T18 = v18(() => b7(r24));
+            var T18 = v19(() => b7(r24));
             X(i21, T18);
           }
           var I18 = Reflect.getOwnPropertyDescriptor(t24, e22);
@@ -1248,10 +1248,10 @@
     var a25 = (
       /** @type {Effect} */
       E3
-    ), v18 = R4(), c25 = o32.length === 1 ? o32[0].promise : o32.length > 1 ? Promise.all(o32.map((r24) => r24.promise)) : null;
+    ), v19 = R4(), c25 = o32.length === 1 ? o32[0].promise : o32.length > 1 ? Promise.all(o32.map((r24) => r24.promise)) : null;
     function m19(r24) {
       if ((a25.f & N2) === 0) {
-        v18();
+        v19();
         try {
           n22([...l29, ...r24]);
         } catch (k10) {
@@ -1269,7 +1269,7 @@
       Promise.all(t24.map((r24) => ge(r24))).then(m19).catch((r24) => h7(r24, a25)).finally(_13);
     }
     c25 ? c25.then(() => {
-      v18(), d24(), h10();
+      v19(), d24(), h10();
     }) : d24();
   }
   function R4() {
@@ -1377,8 +1377,8 @@
             r24.reject(p8);
         _13.add(n22), a25.async_deriveds.set(o32, n22);
       }
-      const h22 = (r24, v18 = void 0) => {
-        m19?.(), _13.delete(n22), v18 !== p8 && (a25.activate(), v18 ? (i21.f |= i3, Z2(i21, v18)) : ((i21.f & i3) !== 0 && (i21.f ^= i3), Z2(i21, r24)), a25.deactivate());
+      const h22 = (r24, v19 = void 0) => {
+        m19?.(), _13.delete(n22), v19 !== p8 && (a25.activate(), v19 ? (i21.f |= i3, Z2(i21, v19)) : ((i21.f & i3) !== 0 && (i21.f ^= i3), Z2(i21, r24)), a25.deactivate());
       };
       n22.promise.then(h22, (r24) => h22(null, r24 || "unknown"));
     }), wn(() => {
@@ -2683,7 +2683,7 @@
       var b20 = n3, w17 = E3;
       Sf(null), Yf(null);
       try {
-        for (var c25, v18 = []; r24 !== null && r24 !== t24; ) {
+        for (var c25, v19 = []; r24 !== null && r24 !== t24; ) {
           try {
             var h22 = r24[o12]?.[n22];
             h22 != null && (!/** @type {any} */
@@ -2691,7 +2691,7 @@
             // -> the target could not have been disabled because it emits the event in the first place
             e22.target === r24) && h22.call(r24, e22);
           } catch (f17) {
-            c25 ? v18.push(f17) : c25 = f17;
+            c25 ? v19.push(f17) : c25 = f17;
           }
           if (e22.cancelBubble) break;
           l29++, r24 = l29 < a25.length ? (
@@ -2700,7 +2700,7 @@
           ) : null;
         }
         if (c25) {
-          for (let f17 of v18)
+          for (let f17 of v19)
             queueMicrotask(() => {
               throw f17;
             });
@@ -3186,14 +3186,14 @@
         u23 || s8 ? document.importNode(n22, true) : n22.cloneNode(true)
       );
       if (t24) {
-        var v18 = (
+        var v19 = (
           /** @type {TemplateNode} */
           i5(a25)
         ), f17 = (
           /** @type {TemplateNode} */
           a25.lastChild
         );
-        i9(v18, f17);
+        i9(v19, f17);
       } else
         i9(a25, a25);
       return a25;
@@ -3204,12 +3204,12 @@
     var u23 = !r24.startsWith("<!>"), n22 = (e22 & s7) !== 0, s23 = `<${t24}>${u23 ? r24 : "<!>" + r24}</${t24}>`, a25;
     return () => {
       if (!a25) {
-        var v18 = (
+        var v19 = (
           /** @type {DocumentFragment} */
           c12(s23)
         ), f17 = (
           /** @type {Element} */
-          i5(v18)
+          i5(v19)
         );
         if (n22)
           for (a25 = document.createDocumentFragment(); i5(f17); )
@@ -3625,12 +3625,12 @@
   var Tt = h6 ? "input" : "INPUT";
   var bt = h6 ? "option" : "OPTION";
   var j7 = h6 ? "select" : "SELECT";
-  function I7(t24, i21, e22, v18) {
+  function I7(t24, i21, e22, v19) {
     var _13 = C7(t24);
     _13[i21] !== (_13[i21] = e22) && (i21 === "loading" && (t24[M2] = e22), e22 == null ? t24.removeAttribute(i21) : typeof e22 != "string" && M6(t24).has(i21) ? t24[i21] = e22 : t24.setAttribute(i21, e22));
   }
   function Ut(t24, i21, e22) {
-    var v18 = n3, _13 = E3;
+    var v19 = n3, _13 = E3;
     Sf(null), Yf(null);
     try {
       i21 !== "style" && // Don't compute setters for custom elements while they aren't registered yet,
@@ -3639,10 +3639,10 @@
       (w5.has(t24.getAttribute("is") || t24.nodeName) || // customElements may not be available in browser extension contexts
       !customElements || customElements.get(t24.getAttribute("is") || t24.nodeName.toLowerCase()) ? M6(t24).has(i21) : e22 && typeof e22 == "object") ? t24[i21] = e22 : I7(t24, i21, e22 == null ? e22 : String(e22));
     } finally {
-      Sf(v18), Yf(_13);
+      Sf(v19), Yf(_13);
     }
   }
-  function yt(t24, i21, e22, v18, _13 = false, E12 = false) {
+  function yt(t24, i21, e22, v19, _13 = false, E12 = false) {
     var c25 = C7(t24), h22 = c25[H5], O12 = !c25[$6], o32 = i21 || {}, d24 = t24.nodeName === bt, N13 = t24.nodeName === j7;
     for (var p25 in i21)
       !(p25 in e22) && p25[0] + p25[1] !== "$$" && (e22[p25] = null);
@@ -3660,7 +3660,7 @@
       }
       if (r24 === "class") {
         var m19 = t24.namespaceURI === "http://www.w3.org/1999/xhtml";
-        p11(t24, m19, s23, v18, i21?.[S8], e22[S8]), o32[r24] = s23, o32[S8] = e22[S8];
+        p11(t24, m19, s23, v19, i21?.[S8], e22[S8]), o32[r24] = s23, o32[S8] = e22[S8];
         continue;
       }
       if (r24 === "style") {
@@ -3731,8 +3731,8 @@
     }
     return o32;
   }
-  function kt(t24, i21, e22 = [], v18 = [], _13 = [], E12, c25 = false, h22 = false) {
-    A6(_13, e22, v18, (O12) => {
+  function kt(t24, i21, e22 = [], v19 = [], _13 = [], E12, c25 = false, h22 = false) {
+    A6(_13, e22, v19, (O12) => {
       var o32 = void 0, d24 = {}, N13 = t24.nodeName === j7, p25 = false;
       if (Nn(() => {
         var a25 = i21(...O12.map(Pf)), m19 = yt(
@@ -3788,10 +3788,10 @@
     var i21 = t24.getAttribute("is") || t24.nodeName, e22 = w5.get(i21);
     if (e22) return e22;
     w5.set(i21, e22 = /* @__PURE__ */ new Set());
-    for (var v18, _13 = t24, E12 = Element.prototype; E12 !== _13; ) {
-      v18 = f3(_13);
-      for (var c25 in v18)
-        v18[c25].set && // better safe than sorry, we don't want spread attributes to mess with HTML content
+    for (var v19, _13 = t24, E12 = Element.prototype; E12 !== _13; ) {
+      v19 = f3(_13);
+      for (var c25 in v19)
+        v19[c25].set && // better safe than sorry, we don't want spread attributes to mess with HTML content
         c25 !== "innerHTML" && c25 !== "textContent" && c25 !== "innerText" && e22.add(c25);
       _13 = u6(_13);
     }
@@ -3923,13 +3923,13 @@
     var i21 = true, u23 = (t24 & M3) !== 0, P15 = (t24 & n5) !== 0, c25 = (
       /** @type {V} */
       n22
-    ), v18 = true, g12 = (
+    ), v19 = true, g12 = (
       /** @type {Derived<V> | undefined} */
       void 0
     ), S18 = () => P15 && i21 ? (g12 ??= T5(
       /** @type {() => V} */
       n22
-    ), Pf(g12)) : (v18 && (v18 = false, c25 = P15 ? Hf(
+    ), Pf(g12)) : (v19 && (v19 = false, c25 = P15 ? Hf(
       /** @type {() => V} */
       n22
     ) : (
@@ -3953,7 +3953,7 @@
         /** @type {V} */
         r24[e22]
       );
-      return f17 === void 0 ? S18() : (v18 = true, f17);
+      return f17 === void 0 ? S18() : (v19 = true, f17);
     }, (t24 & o7) === 0)
       return l29;
     if (o32) {
@@ -4180,10 +4180,10 @@
         u8
       ), n22 = N13(), l29 = false;
       if (j2(n22)) {
-        var _13 = R4(), v18 = false;
+        var _13 = R4(), v19 = false;
         const r24 = (e22) => {
           if (!l29) {
-            v18 = true, _13(false), u8 === c25 && c25.deactivate(), Y2.ensure();
+            v19 = true, _13(false), u8 === c25 && c25.deactivate(), Y2.ensure();
             try {
               e22();
             } finally {
@@ -4204,7 +4204,7 @@
             });
           }
         ), e4(() => {
-          v18 || r24(() => {
+          v19 || r24(() => {
             a25.ensure(D6, h22);
           });
         });
@@ -4221,7 +4221,7 @@
     return n22;
   }
   function ve(e22, n22, o32) {
-    for (var v18 = [], d24 = n22.length, l29, u23 = n22.length, c25 = 0; c25 < d24; c25++) {
+    for (var v19 = [], d24 = n22.length, l29, u23 = n22.length, c25 = 0; c25 < d24; c25++) {
       let _13 = n22[c25];
       un(
         _13,
@@ -4241,7 +4241,7 @@
       );
     }
     if (u23 === 0) {
-      var i21 = v18.length === 0 && o32 !== null && e22.pending.size === 0;
+      var i21 = v19.length === 0 && o32 !== null && e22.pending.size === 0;
       if (i21) {
         var s23 = (
           /** @type {Element} */
@@ -4260,19 +4260,19 @@
       }, (e22.outrogroups ??= /* @__PURE__ */ new Set()).add(l29);
   }
   function D7(e22, n22, o32 = true) {
-    var v18;
+    var v19;
     if (e22.pending.size > 0) {
-      v18 = /* @__PURE__ */ new Set();
+      v19 = /* @__PURE__ */ new Set();
       for (const u23 of e22.pending.values())
         for (const c25 of u23)
-          v18.add(
+          v19.add(
             /** @type {EachItem} */
             e22.items.get(c25).e
           );
     }
     for (var d24 = 0; d24 < n22.length; d24++) {
       var l29 = n22[d24];
-      if (v18?.has(l29)) {
+      if (v19?.has(l29)) {
         l29.f |= b5;
         const u23 = document.createDocumentFragment();
         yn(l29, u23);
@@ -4281,7 +4281,7 @@
     }
   }
   var B5;
-  function Te2(e22, n22, o32, v18, d24, l29 = null) {
+  function Te2(e22, n22, o32, v19, d24, l29 = null) {
     var u23 = e22, c25 = /* @__PURE__ */ new Map(), i21 = (n22 & A4) !== 0;
     if (i21) {
       var s23 = (
@@ -4298,7 +4298,7 @@
       );
     }), t24, E12 = /* @__PURE__ */ new Map(), w17 = true;
     function I18(p25) {
-      (A20.effect.f & N2) === 0 && (A20.pending.delete(p25), A20.fallback = f17, te(A20, t24, u23, n22, v18), f17 !== null && (t24.length === 0 ? (f17.f & b5) === 0 ? Sn(f17) : (f17.f ^= b5, F5(f17, null, u23)) : un(f17, () => {
+      (A20.effect.f & N2) === 0 && (A20.pending.delete(p25), A20.fallback = f17, te(A20, t24, u23, n22, v19), f17 !== null && (t24.length === 0 ? (f17.f & b5) === 0 ? Sn(f17) : (f17.f ^= b5, F5(f17, null, u23)) : un(f17, () => {
         f17 = null;
       })));
     }
@@ -4312,7 +4312,7 @@
         /** @type {Batch} */
         u8
       ), k10 = w3(), h22 = 0; h22 < p25; h22 += 1) {
-        var x16 = t24[h22], b20 = v18(x16, h22), m19 = w17 ? null : c25.get(b20);
+        var x16 = t24[h22], b20 = v19(x16, h22), m19 = w17 ? null : c25.get(b20);
         m19 ? (m19.v && Z2(m19.v, x16), m19.i && Z2(m19.i, h22), k10 && S18.unskip_effect(m19.e)) : (m19 = pe(
           c25,
           w17 ? u23 : B5 ??= A5(),
@@ -4340,8 +4340,8 @@
       e22 = e22.next;
     return e22;
   }
-  function te(e22, n22, o32, v18, d24) {
-    var l29 = (v18 & _4) !== 0, u23 = n22.length, c25 = e22.items, i21 = z4(e22.effect.first), s23, f17 = null, _13, t24 = [], E12 = [], w17, I18, r24, a25;
+  function te(e22, n22, o32, v19, d24) {
+    var l29 = (v19 & _4) !== 0, u23 = n22.length, c25 = e22.items, i21 = z4(e22.effect.first), s23, f17 = null, _13, t24 = [], E12 = [], w17, I18, r24, a25;
     if (l29)
       for (a25 = 0; a25 < u23; a25 += 1)
         w17 = n22[a25], I18 = d24(w17, a25), r24 = /** @type {EachItem} */
@@ -4395,7 +4395,7 @@
         (i21.f & l7) === 0 && i21 !== e22.fallback && h22.push(i21), i21 = z4(i21.next);
       var x16 = h22.length;
       if (x16 > 0) {
-        var b20 = (v18 & A4) !== 0 && u23 === 0 ? o32 : null;
+        var b20 = (v19 & A4) !== 0 && u23 === 0 ? o32 : null;
         if (l29) {
           for (a25 = 0; a25 < x16; a25 += 1)
             h22[a25].nodes?.a?.measure();
@@ -4411,29 +4411,29 @@
           r24.nodes?.a?.apply();
     });
   }
-  function pe(e22, n22, o32, v18, d24, l29, u23, c25) {
+  function pe(e22, n22, o32, v19, d24, l29, u23, c25) {
     var i21 = (u23 & E4) !== 0 ? (u23 & I3) === 0 ? _e(o32, false, false) : B3(o32) : null, s23 = (u23 & t3) !== 0 ? B3(d24) : null;
     return {
       v: i21,
       i: s23,
       e: bn(() => (l29(n22, i21 ?? o32, s23 ?? d24, c25), () => {
-        e22.delete(v18);
+        e22.delete(v19);
       }))
     };
   }
   function F5(e22, n22, o32) {
     if (e22.nodes)
-      for (var v18 = e22.nodes.start, d24 = e22.nodes.end, l29 = n22 && (n22.f & b5) === 0 ? (
+      for (var v19 = e22.nodes.start, d24 = e22.nodes.end, l29 = n22 && (n22.f & b5) === 0 ? (
         /** @type {EffectNodes} */
         n22.nodes.start
-      ) : o32; v18 !== null; ) {
+      ) : o32; v19 !== null; ) {
         var u23 = (
           /** @type {TemplateNode} */
-          c9(v18)
+          c9(v19)
         );
-        if (l29.before(v18), v18 === d24)
+        if (l29.before(v19), v19 === d24)
           return;
-        v18 = u23;
+        v19 = u23;
       }
   }
   function T8(e22, n22, o32) {
@@ -4666,17 +4666,17 @@
       E3
     );
     if ((i21.nodes.t ??= []).push(_13), _10) {
-      var v18 = e22;
-      if (!v18) {
+      var v19 = e22;
+      if (!v19) {
         for (var f17 = (
           /** @type {Effect | null} */
           i21.parent
         ); f17 && (f17.f & r4) !== 0; )
           for (; (f17 = f17.parent) && (f17.f & c7) === 0; )
             ;
-        v18 = !f17 || (f17.f & O3) !== 0;
+        v19 = !f17 || (f17.f & O3) !== 0;
       }
-      v18 && xn(() => {
+      v19 && xn(() => {
         Hf(() => _13.in());
       });
     }
@@ -4707,7 +4707,7 @@
         t: () => a25
       };
     const { delay: p25 = 0, css: u23, tick: s23, easing: _13 = z5 } = r24;
-    var i21, v18 = () => 1 - a25;
+    var i21, v19 = () => 1 - a25;
     return e4(() => {
       if (!m19) {
         var f17 = [];
@@ -4730,7 +4730,7 @@
                 var R12 = y16 + b20 * _13(A20 / O12), g12 = I9(u23(R12, 1 - R12));
                 N13.push(g12), F14 ||= g12.overflow === "hidden";
               }
-            F14 && (t24.style.overflow = "hidden"), v18 = () => {
+            F14 && (t24.style.overflow = "hidden"), v19 = () => {
               var E12 = (
                 /** @type {number} */
                 /** @type {globalThis.Animation} */
@@ -4739,12 +4739,12 @@
               return y16 + b20 * _13(E12 / w17);
             }, s23 && a14(() => {
               if (i21.playState !== "running") return false;
-              var E12 = v18();
+              var E12 = v19();
               return s23(E12, 1 - E12), true;
             });
           }
           i21 = t24.animate(N13, { duration: w17, fill: "forwards" }), i21.onfinish = () => {
-            v18 = () => a25, s23?.(a25, 1 - a25), n22();
+            v19 = () => a25, s23?.(a25, 1 - a25), n22();
           };
         };
       }
@@ -4758,7 +4758,7 @@
       reset: () => {
         a25 === 0 && s23?.(1, 0);
       },
-      t: () => v18()
+      t: () => v19()
     };
   }
 
@@ -4971,7 +4971,7 @@
       var o32 = P5(), a25 = h9(o32);
       {
         var c25 = (i21) => {
-          const v18 = we(() => r24().component);
+          const v19 = we(() => r24().component);
           var O12 = P5(), S18 = h9(O12);
           {
             const E12 = (d24, g12 = b4) => {
@@ -5058,7 +5058,7 @@
               propResourceMap: e22.propResourceMap,
               resources: e22.resources
             }));
-            u10(S18, () => Pf(v18), (d24, g12) => {
+            u10(S18, () => Pf(v19), (d24, g12) => {
               Y4(
                 g12(d24, rr(() => r24().props, () => r24().routes, {
                   get subNodeListProps() {
@@ -5076,7 +5076,7 @@
           }
           $4(i21, O12);
         }, u23 = (i21) => {
-          var v18 = P5(), O12 = h9(v18);
+          var v19 = P5(), O12 = h9(v19);
           {
             var S18 = (d24) => {
               var g12 = P5(), p25 = h9(g12);
@@ -5176,10 +5176,10 @@
               Pf(E12) ? d24(S18) : d24(P15, -1);
             });
           }
-          $4(i21, v18);
+          $4(i21, v19);
         }, M14 = (i21) => {
-          var v18 = F4();
-          gn(() => K3(v18, Pf(q12))), $4(i21, v18);
+          var v19 = F4();
+          gn(() => K3(v19, Pf(q12))), $4(i21, v19);
         };
         p10(a25, (i21) => {
           r24().component ? i21(c25) : r24().tag ? i21(u23, 1) : i21(M14, -1);
@@ -5267,13 +5267,13 @@
           }
         }), a25 = { ...i21[n22] });
       }), N5(e22.node)) {
-        const { component: i21, item: v18, props: O12 } = e22.node;
+        const { component: i21, item: v19, props: O12 } = e22.node;
         return h22()(
           {
             key: n22,
             component: i21,
             props: te3(O12, Pf(N13), e22.context, e22.resources, e22.propResourceMap),
-            item: v18,
+            item: v19,
             children: r24,
             data: Pf(N13),
             routes: a25,
@@ -5307,7 +5307,7 @@
           var a25 = (u23) => {
             var M14 = P5(), i21 = h9(M14);
             {
-              var v18 = (S18) => {
+              var v19 = (S18) => {
                 var E12 = P5(), P15 = h9(E12);
                 k3(P15, () => "div", false, (d24, g12) => {
                   var p25 = (R12) => {
@@ -5317,7 +5317,7 @@
                 }), $4(S18, E12);
               }, O12 = we(() => Pf(B14).when(Pf(C17)));
               p10(i21, (S18) => {
-                Pf(O12) && S18(v18);
+                Pf(O12) && S18(v19);
               });
             }
             $4(u23, M14);
@@ -5357,7 +5357,7 @@
         l14(i21) ? n22.push(...p25(i21, e22, r24)) : n22.push(i21);
       return n22;
     }
-    function v18(t24, e22) {
+    function v19(t24, e22) {
       return o3(t24) ? e22 : `${t24.key ?? e22}`;
     }
     const w17 = we(() => {
@@ -5380,7 +5380,7 @@
       }), y(t24).map((e22, r24) => o3(e22) ? { key: `${r24}`, data: o32.data, children: e22 } : e22);
     });
     var g12 = P5(), T18 = h9(g12);
-    Te2(T18, 19, () => Pf(w17), (t24, e22) => v18(t24, e22), (t24, e22, r24) => {
+    Te2(T18, 19, () => Pf(w17), (t24, e22) => v19(t24, e22), (t24, e22, r24) => {
       var n22 = P5(), i21 = h9(n22);
       j8(i21, u3, null, (c25) => {
         ct(c25, {
@@ -5441,7 +5441,7 @@
   var dt = A10("<button><!> <!></button>");
   function Gt(S18, t24) {
     C4(t24, true);
-    let k10 = er(t24, "class", 3, void 0), D16 = er(t24, "type", 3, "button"), E12 = er(t24, "onclick", 3, t7), C17 = er(t24, "part", 3, void 0), d24 = er(t24, "icon", 3, void 0), b20 = er(t24, "label", 3, void 0), p25 = er(t24, "title", 3, void 0), B14 = er(t24, "disabled", 3, false), v18 = er(t24, "inert", 3, false), F14 = er(t24, "dataset", 3, void 0), G10 = er(t24, "styles", 3, void 0), I18 = er(t24, "ariaDescribedby", 3, void 0), V5 = er(t24, "command", 3, void 0), m19 = er(t24, "commandfor", 3, void 0), W7 = er(t24, "tabindex", 3, void 0), _13 = er(t24, "autofocus", 7, false);
+    let k10 = er(t24, "class", 3, void 0), D16 = er(t24, "type", 3, "button"), E12 = er(t24, "onclick", 3, t7), C17 = er(t24, "part", 3, void 0), d24 = er(t24, "icon", 3, void 0), b20 = er(t24, "label", 3, void 0), p25 = er(t24, "title", 3, void 0), B14 = er(t24, "disabled", 3, false), v19 = er(t24, "inert", 3, false), F14 = er(t24, "dataset", 3, void 0), G10 = er(t24, "styles", 3, void 0), I18 = er(t24, "ariaDescribedby", 3, void 0), V5 = er(t24, "command", 3, void 0), m19 = er(t24, "commandfor", 3, void 0), W7 = er(t24, "tabindex", 3, void 0), _13 = er(t24, "autofocus", 7, false);
     const g12 = we(() => d24() ? d24().startsWith("<svg") ? d24() : r9(d24()) : void 0);
     let a25;
     Fn(() => {
@@ -5451,7 +5451,7 @@
     }), Fn(() => {
       a25.commandForElement = j(m19()) ? m19() : null;
     }), Fn(() => {
-      _13() && !v18() && (a25.focus({ preventScroll: true }), _13(false));
+      _13() && !v19() && (a25.focus({ preventScroll: true }), _13(false));
     });
     const j16 = we(k10), q12 = we(() => C10("button", Pf(j16)));
     var n22 = dt(), y16 = T4(n22);
@@ -5476,7 +5476,7 @@
     }
     Y4(n22, (i21) => a25 = i21, () => a25), gn(
       (i21) => {
-        I7(n22, "type", D16()), p11(n22, 1, L4(Pf(q12))), I7(n22, "part", C17()), n22.disabled = B14(), n22.inert = v18(), I7(n22, "tabindex", W7()), I7(n22, "command", V5()), I7(n22, "commandfor", i21), I7(n22, "aria-describedby", I18()), I7(n22, "title", p25()?.length ? p25() : void 0);
+        I7(n22, "type", D16()), p11(n22, 1, L4(Pf(q12))), I7(n22, "part", C17()), n22.disabled = B14(), n22.inert = v19(), I7(n22, "tabindex", W7()), I7(n22, "command", V5()), I7(n22, "commandfor", i21), I7(n22, "aria-describedby", I18()), I7(n22, "title", p25()?.length ? p25() : void 0);
       },
       [() => o3(m19()) ? m19() : void 0]
     ), z2("click", n22, function(...i21) {
@@ -5561,13 +5561,13 @@
         if (b11.has(s23) && !n22.isIntersecting && !d24)
           return;
         b11.set(s23, n22.isIntersecting);
-        const v18 = Array.from(b11.values()).some(Boolean);
-        if (u11 && (u11.visible = v18), v18 ? g9() : y8(), !c17.has(s23)) {
+        const v19 = Array.from(b11.values()).some(Boolean);
+        if (u11 && (u11.visible = v19), v19 ? g9() : y8(), !c17.has(s23)) {
           if (d24) {
             const R12 = E6(s23, i21.top, i21.right, i21.bottom, i21.left);
             l17.get(s23).onmeasuresync?.(R12);
           }
-          m10.push(s23), a16.push(s23), v18 && g9();
+          m10.push(s23), a16.push(s23), v19 && g9();
         }
       });
     }, t24);
@@ -5807,8 +5807,8 @@
   // node_modules/filepond/esm/elements/components/SpringElement/index-svelte.js
   function sn(At2, n22) {
     C4(n22, true);
-    let st3 = er(n22, "reduceMotion", 3, false), z12 = er(n22, "springOptions", 3, void 0), jt = er(n22, "id", 3, void 0), kt2 = er(n22, "tag", 3, "div"), qt = er(n22, "part", 3, void 0), Vt2 = er(n22, "class", 3, void 0), Lt2 = er(n22, "attrs", 3, void 0), Ut3 = er(n22, "subtag", 3, "div"), Wt = er(n22, "subclass", 3, void 0), Bt2 = er(n22, "subattrs", 3, void 0), ut2 = er(n22, "dataset", 3, void 0), at2 = er(n22, "styles", 3, void 0), It = er(n22, "inert", 3, null), Nt = er(n22, "scaleSpringOptions", 3, void 0), D16 = er(n22, "scaleFrom", 3, void 0), v18 = er(n22, "scale", 3, void 0), Yt = er(n22, "opacitySpringOptions", 3, void 0), F14 = er(n22, "opacityFrom", 3, void 0), x16 = er(n22, "opacity", 3, void 0), Gt3 = er(n22, "translation", 19, o22), P15 = er(n22, "translationFrom", 3, void 0), Ht = er(n22, "translationSpringOptions", 3, void 0), m19 = er(n22, "shouldRenderChildren", 3, true), Jt = er(n22, "onroot", 3, void 0), ct2 = er(n22, "onelementmeasure", 3, void 0), lt = er(n22, "onmeasure", 3, void 0), Kt = er(n22, "onmeasureabsoluterect", 3, void 0), Qt2 = er(n22, "onspringcomplete", 3, t7), Xt = er(n22, "beforeRenderChildren", 3, void 0), dt2 = false;
-    const d24 = new c13(void 0), p25 = new c13(v18() || 1), g12 = new c13(x16() || 1), Zt = v10((e22, u23) => e22 !== u23, () => Ht()), $t = v10((e22, u23) => e22 !== u23, () => Nt()), te3 = v10((e22, u23) => e22 !== u23, () => Yt());
+    let st3 = er(n22, "reduceMotion", 3, false), z12 = er(n22, "springOptions", 3, void 0), jt = er(n22, "id", 3, void 0), kt2 = er(n22, "tag", 3, "div"), qt = er(n22, "part", 3, void 0), Vt2 = er(n22, "class", 3, void 0), Lt2 = er(n22, "attrs", 3, void 0), Ut3 = er(n22, "subtag", 3, "div"), Wt = er(n22, "subclass", 3, void 0), Bt2 = er(n22, "subattrs", 3, void 0), ut2 = er(n22, "dataset", 3, void 0), at2 = er(n22, "styles", 3, void 0), It = er(n22, "inert", 3, null), Nt = er(n22, "scaleSpringOptions", 3, void 0), D16 = er(n22, "scaleFrom", 3, void 0), v19 = er(n22, "scale", 3, void 0), Yt = er(n22, "opacitySpringOptions", 3, void 0), F14 = er(n22, "opacityFrom", 3, void 0), x16 = er(n22, "opacity", 3, void 0), Gt3 = er(n22, "translation", 19, o22), P15 = er(n22, "translationFrom", 3, void 0), Ht = er(n22, "translationSpringOptions", 3, void 0), m19 = er(n22, "shouldRenderChildren", 3, true), Jt = er(n22, "onroot", 3, void 0), ct2 = er(n22, "onelementmeasure", 3, void 0), lt = er(n22, "onmeasure", 3, void 0), Kt = er(n22, "onmeasureabsoluterect", 3, void 0), Qt2 = er(n22, "onspringcomplete", 3, t7), Xt = er(n22, "beforeRenderChildren", 3, void 0), dt2 = false;
+    const d24 = new c13(void 0), p25 = new c13(v19() || 1), g12 = new c13(x16() || 1), Zt = v10((e22, u23) => e22 !== u23, () => Ht()), $t = v10((e22, u23) => e22 !== u23, () => Nt()), te3 = v10((e22, u23) => e22 !== u23, () => Yt());
     Fn(() => {
       Object.assign(d24, {
         ...z12(),
@@ -5916,10 +5916,10 @@
           instant: Pf(X4).instant || !Pf(ft)
         });
       }
-    }), m(v18()) && v18() === p25.current && v18() !== 1 && A20();
+    }), m(v19()) && v19() === p25.current && v19() !== 1 && A20();
     let St;
     Fn(() => {
-      m19() && (m(D16()) && D16() !== St && (p25.set(D16(), { instant: true }), St = D16()), !(!m(v18()) || p25.target === v18()) && p25.set(v18(), Pf(X4)).then(() => {
+      m19() && (m(D16()) && D16() !== St && (p25.set(D16(), { instant: true }), St = D16()), !(!m(v19()) || p25.target === v19()) && p25.set(v19(), Pf(X4)).then(() => {
         Hf(() => {
           A20();
         });
@@ -6107,7 +6107,7 @@
     function n22(o32) {
       return m(o32) ? a17(Math.max(o32, 0), _13()) : 0;
     }
-    const a25 = we(() => n22(e22.width)), p25 = we(() => n22(e22.height)), v18 = we(() => m(m19()) ? m19() > 0 : true), y16 = we(() => Pf(a25) > 0 && Pf(p25) > 0 && Pf(v18)), g12 = we(() => `${Pf(a25)}px`), x16 = we(() => `${Pf(p25)}px`);
+    const a25 = we(() => n22(e22.width)), p25 = we(() => n22(e22.height)), v19 = we(() => m(m19()) ? m19() > 0 : true), y16 = we(() => Pf(a25) > 0 && Pf(p25) > 0 && Pf(v19)), g12 = we(() => `${Pf(a25)}px`), x16 = we(() => `${Pf(p25)}px`);
     var f17 = P5(), b20 = h9(f17);
     {
       var w17 = (o32) => {
@@ -6209,9 +6209,9 @@
     const Ct = we(() => {
       if (!Pf(_13) || !w17.current)
         return;
-      const { x: e22, y: r24, width: i21, height: S18 } = Pf(_13), { x: D16, y: E12, width: B14, height: L12 } = w17.current, k10 = E12 - r24, v18 = e22 + i21 - (D16 + B14), q12 = r24 + S18 - (E12 + L12), F14 = D16 - e22;
-      if (!(k10 === 0 && v18 === 0 && q12 === 0 && F14 === 0))
-        return `${k10}px ${v18}px ${q12}px ${F14}px`;
+      const { x: e22, y: r24, width: i21, height: S18 } = Pf(_13), { x: D16, y: E12, width: B14, height: L12 } = w17.current, k10 = E12 - r24, v19 = e22 + i21 - (D16 + B14), q12 = r24 + S18 - (E12 + L12), F14 = D16 - e22;
+      if (!(k10 === 0 && v19 === 0 && q12 === 0 && F14 === 0))
+        return `${k10}px ${v19}px ${q12}px ${F14}px`;
     });
     function Rt(e22) {
       !Pf(d24)?.open || !Pf(m19)?.children.length || X(_13, l19(e22), true);
@@ -6291,7 +6291,7 @@
           },
           $$slots: { default: true }
         });
-        var v18 = y6(B14, 2), q12 = T4(v18);
+        var v19 = y6(B14, 2), q12 = T4(v19);
         {
           let o32 = we(() => ({
             reduceMotion: Pf(g12),
@@ -6318,8 +6318,8 @@
             }
           }));
         }
-        Y4(v18, (o32) => X(m19, o32), () => Pf(m19)), d11(v18, () => P6({ onmeasure: Rt }));
-        var F14 = y6(v18, 2), ot2 = T4(F14);
+        Y4(v19, (o32) => X(m19, o32), () => Pf(m19)), d11(v19, () => P6({ onmeasure: Rt }));
+        var F14 = y6(v19, 2), ot2 = T4(F14);
         sn(ot2, {
           class: "dialog-button-cancel-spring",
           get reduceMotion() {
@@ -6627,7 +6627,7 @@
       }
       return n22;
     }
-    function v18(t24) {
+    function v19(t24) {
       const n22 = t24.slice(0, t24.length - 1);
       return y16(n22);
     }
@@ -6661,7 +6661,7 @@
       const e22 = g12(t24);
       if (!e22)
         return;
-      const r24 = v18(e22);
+      const r24 = v19(e22);
       if (!r24)
         return;
       const i21 = y(n22), o32 = e22.at(-1);
@@ -6700,7 +6700,7 @@
       const e22 = g12(t24);
       if (!e22)
         return;
-      const r24 = v18(e22);
+      const r24 = v19(e22);
       if (!r24 || !C(r24))
         return;
       const i21 = e22.at(-1);
@@ -6717,10 +6717,10 @@
       const e22 = g12(t24);
       if (!e22)
         return;
-      const r24 = v18(e22);
+      const r24 = v19(e22);
       if (!r24 || !C(r24))
         return;
-      const i21 = k10(n22), o32 = v18(i21);
+      const i21 = k10(n22), o32 = v19(i21);
       if (!o32 || !C(o32))
         return;
       const f17 = e22.at(-1);
@@ -6761,7 +6761,7 @@
           e22.push(void 0);
           continue;
         }
-        const o32 = v18(i21);
+        const o32 = v19(i21);
         if (!o32 || !C(o32)) {
           e22.push(void 0);
           continue;
@@ -7053,11 +7053,11 @@
       }
       function S18(t24, e22) {
         const { type: s23 = e16.System, code: P15 } = e22;
-        return ({ lengthComputable: v18, loaded: h22, total: k10 }) => {
+        return ({ lengthComputable: v19, loaded: h22, total: k10 }) => {
           t24 = y16(t24, {
             type: s23,
             code: P15,
-            progress: v18 ? h22 / k10 : 1 / 0
+            progress: v19 ? h22 / k10 : 1 / 0
           });
         };
       }
@@ -7746,11 +7746,11 @@
         return this.#m();
       const k10 = y(S14.map((r24) => s23[r24])).at(
         0
-      ), v18 = S14.reduce(
+      ), v19 = S14.reduce(
         (r24, l29) => (r24[l29] = !!s23[l29], r24),
         {}
       );
-      return this.#m(v18, k10);
+      return this.#m(v19, k10);
     }
     /** Sets the validity state on the element internals. Returns `true` if valid, `false` if invalid */
     #m(t24, e22) {
@@ -7903,9 +7903,9 @@
           passive: false
         }
       );
-      let n22, o32, c25, u23, h22, v18, d24, a25, f17, r24, D16, w17;
+      let n22, o32, c25, u23, h22, v19, d24, a25, f17, r24, D16, w17;
       const T18 = (t24) => {
-        b20 = false, i21.releasePointerCapture(t24.pointerId), v18 = void 0, d24 = void 0, D16 = void 0, a25 = void 0, f17 = void 0, r24 = void 0, clearTimeout(h22), n22 = n22 && n22(), o32 = o32 && o32(), c25 = c25 && c25(), setTimeout(() => {
+        b20 = false, i21.releasePointerCapture(t24.pointerId), v19 = void 0, d24 = void 0, D16 = void 0, a25 = void 0, f17 = void 0, r24 = void 0, clearTimeout(h22), n22 = n22 && n22(), o32 = o32 && o32(), c25 = c25 && c25(), setTimeout(() => {
           u23 = u23 && u23();
         }, 0);
       }, m19 = (t24) => {
@@ -7921,7 +7921,7 @@
         ), r24 = e22;
       }, l29 = (t24) => {
         const e22 = {
-          id: v18,
+          id: v19,
           element: d24,
           translation: { ...r24 },
           offset: { ...w17 },
@@ -7958,7 +7958,7 @@
       }, y16 = (t24) => {
         m19(t24), !(t24.type === "pointermove" && r24 && v9(r24) < U12 * U12) && (o32 && o32(), n22 && n22(), l29("itemgrabcancel"), T18(t24));
       }, E12 = (t24) => {
-        b20 = true, i21.setPointerCapture(t24), o32 && o32(), o32 = O9(i21, "pointerup", I18), n22 && n22(), n22 = O9(i21, "pointermove", S18), c25 && c25(), c25 = O9(i21, "pointercancel", R12), u23 && u23(), u23 = O9(window, "pointerup", W7), v18 = g2(), l29("itemgrab");
+        b20 = true, i21.setPointerCapture(t24), o32 && o32(), o32 = O9(i21, "pointerup", I18), n22 && n22(), n22 = O9(i21, "pointermove", S18), c25 && c25(), c25 = O9(i21, "pointercancel", R12), u23 && u23(), u23 = O9(window, "pointerup", W7), v19 = g2(), l29("itemgrab");
       }, R12 = (t24) => {
         t24.preventDefault(), m19(t24), l29("itemdragcancel"), T18(t24);
       }, S18 = s16(
@@ -7975,7 +7975,7 @@
       ), I18 = (t24) => {
         t24.preventDefault(), m19(t24), l29("itemdrop"), T18(t24);
       }, W7 = (t24) => {
-        v18 && I18(t24);
+        v19 && I18(t24);
       }, X4 = O9(i21, "pointerdown", F14);
       return () => {
         A20(), X4();
@@ -8021,9 +8021,9 @@
       const a25 = (t24, e22) => {
         if (m19)
           return;
-        const v18 = f17(e22);
-        (u23[`on${t24}`] ?? t7)(v18), B8(D16, t24, {
-          detail: v18
+        const v19 = f17(e22);
+        (u23[`on${t24}`] ?? t7)(v19), B8(D16, t24, {
+          detail: v19
         });
       }, h22 = (t24) => {
         t24.preventDefault(), !(s23++ > 0) && (p25 = g2(), n22 = o22(), r24 = o22(t24.pageX, t24.pageY), l29(t24), a25("itemdragin"));
@@ -8334,7 +8334,7 @@
     }
     let m19 = ue(void 0), a25 = ue(void 0);
     const ye2 = we(oe5), Ee = we(() => Pf(ye2) ? Fe2() ?? Pf(m19) : void 0);
-    let v18 = ue(void 0);
+    let v19 = ue(void 0);
     Fn(() => {
       if (!Pf(a25) || ie() === 1 / 0)
         return;
@@ -8342,7 +8342,7 @@
       if (!e22)
         return;
       const r24 = F9(Hf(() => Pf(j16) ?? Pf(g12)), ie());
-      C12(r24, e22) ? Pf(v18) && X(v18, void 0) : Pf(v18) || X(v18, { remove: true });
+      C12(r24, e22) ? Pf(v19) && X(v19, void 0) : Pf(v19) || X(v19, { remove: true });
     });
     let V5, K8, q12, M14 = ue(i13);
     Fn(() => {
@@ -8443,7 +8443,7 @@
       if (!m(Pf(H10)))
         return;
       const e22 = Pf(p25)[Pf(H10)];
-      if (Pf(v18)?.remove) {
+      if (Pf(v19)?.remove) {
         G10(e22, "dissolve", { retain: true });
         return;
       }
@@ -8480,9 +8480,9 @@
         o32.insertEntries({ id: g2(), src: d24, origin: "drop" }, r24);
         return;
       }
-      if (Pf(v18)?.remove) {
+      if (Pf(v19)?.remove) {
         const d24 = Pf(p25)[r24].id;
-        X(v18, { ...Pf(v18), id: d24 }), o32.removeEntries(d24);
+        X(v19, { ...Pf(v19), id: d24 }), o32.removeEntries(d24);
         return;
       }
     }
@@ -8510,7 +8510,7 @@
       }
     }), x10({
       get current() {
-        return Pf(v18);
+        return Pf(v19);
       }
     }), Fn(() => {
       if (!Pf(Ee))
@@ -8814,7 +8814,7 @@
     function h22(t24) {
       o32.updateRect = t24;
     }
-    function v18(t24) {
+    function v19(t24) {
       o32.computeRect = t24;
     }
     let a25 = ue(void 0);
@@ -8837,7 +8837,7 @@
     }), l11(() => {
       s23.destroy();
     });
-    var g12 = { setUpdateRectCallback: h22, setComputeRectCallback: v18 }, n22 = D11(), b20 = T4(n22);
+    var g12 = { setUpdateRectCallback: h22, setComputeRectCallback: v19 }, n22 = D11(), b20 = T4(n22);
     {
       var M14 = (t24) => {
         Y5(t24, {
@@ -8885,7 +8885,7 @@
   var pt = A10('<div class="root"><!></div>');
   function At(j16, o32) {
     C4(o32, true);
-    let v18 = ue(void 0);
+    let v19 = ue(void 0);
     function z12(r24) {
       if (!r24) {
         X(m19, void 0);
@@ -8933,7 +8933,7 @@
     });
     const k10 = we(() => !!n22.current && i21.current > 0), A20 = we(() => !!n22.current && i21.current > 0.5);
     Fn(() => {
-      Pf(A20) ? B8(Pf(v18), "indicatorenter") : B8(Pf(v18), "indicatorleave");
+      Pf(A20) ? B8(Pf(v19), "indicatorenter") : B8(Pf(v19), "indicatorleave");
     });
     function x16(r24) {
       X(d24, l19(r24));
@@ -8960,7 +8960,7 @@
         Pf(k10) && r24(q12);
       });
     }
-    return Y4(u23, (r24) => X(v18, r24), () => Pf(v18)), d11(u23, () => P6({ onmeasure: x16, onmeasuresync: x16 })), d11(u23, () => U8({ onitemdrag: B14 })), $4(j16, u23), O4(X4);
+    return Y4(u23, (r24) => X(v19, r24), () => Pf(v19)), d11(u23, () => P6({ onmeasure: x16, onmeasuresync: x16 })), d11(u23, () => U8({ onitemdrag: B14 })), $4(j16, u23), O4(X4);
   }
 
   // node_modules/filepond/esm/elements/FilePondDropIndicator/index.css.js
@@ -9288,7 +9288,7 @@
   function Je(L12, r24) {
     C4(r24, true);
     let W7 = er(r24, "tag", 3, "li"), j16 = er(r24, "isDetached", 3, false), F14 = er(r24, "isRemoving", 3, false), H10 = er(r24, "isDraggable", 3, true), V5 = er(r24, "isDragging", 3, false), Y10 = er(r24, "isLastDraggedItem", 3, false), g12 = er(r24, "translation", 7);
-    const k10 = we(Y10), m19 = we(V5), v18 = we(j16), P15 = we(F14), R12 = we(H10), E12 = we(() => r24.ariaDescribedby), d24 = we(() => r24.entry), O12 = we(x8), B14 = we(() => Pf(O12).animatedEntries), I18 = we(() => Pf(O12).entryAnimationProps), u23 = Object.freeze({ onspringcancel: t7, onspringcomplete: t7 });
+    const k10 = we(Y10), m19 = we(V5), v19 = we(j16), P15 = we(F14), R12 = we(H10), E12 = we(() => r24.ariaDescribedby), d24 = we(() => r24.entry), O12 = we(x8), B14 = we(() => Pf(O12).animatedEntries), I18 = we(() => Pf(O12).entryAnimationProps), u23 = Object.freeze({ onspringcancel: t7, onspringcomplete: t7 });
     function G10(n22) {
       const { animation: i21, delayed: c25, oncancel: s23, oncomplete: l29 } = Pf(B14)[n22.id] ?? {};
       if (!Pf(I18)[i21])
@@ -9374,11 +9374,11 @@
     function te3(n22) {
       X(A20, n22);
     }
-    const _13 = we(() => !ee2(Pf(A20), Pf($14), Pf(v18))), ne = we(() => C10(r24.part, Pf(_13) ? "virtualized" : void 0, Pf(m19) ? "dragging" : void 0)), re3 = we(() => ({
+    const _13 = we(() => !ee2(Pf(A20), Pf($14), Pf(v19))), ne = we(() => C10(r24.part, Pf(_13) ? "virtualized" : void 0, Pf(m19) ? "dragging" : void 0)), re3 = we(() => ({
       // Makes it possible to drag this item
       draggable: Pf(R12) ? "" : void 0,
       // Detach so doesn't take up room in list
-      detached: Pf(v18) ? "" : void 0,
+      detached: Pf(v19) ? "" : void 0,
       // When true will prevent hover effects on elements in subtree
       dragging: Pf(m19) ? "" : void 0,
       // When set to true will increase z-index so renders above other items
@@ -9532,7 +9532,7 @@
      * @param {V} value
      * */
     set(e22, s23) {
-      var r24 = this.#e, t24 = r24.get(e22), p25 = super.get(e22), v18 = super.set(e22, s23), n22 = this.#s;
+      var r24 = this.#e, t24 = r24.get(e22), p25 = super.get(e22), v19 = super.set(e22, s23), n22 = this.#s;
       if (t24 === void 0)
         t24 = this.#t(0), r24.set(e22, t24), X(this.#r, super.size), oe(n22);
       else if (p25 !== s23) {
@@ -9545,7 +9545,7 @@
         );
         l29 && oe(n22);
       }
-      return v18;
+      return v19;
     }
     /** @param {K} key */
     delete(e22) {
@@ -9596,7 +9596,7 @@
   var Ft = A10('<ul role="list" class="entry-list"></ul> <div class="implicit"> </div>', 1);
   function oe4(N13, g12) {
     C4(g12, true);
-    const Q8 = we(() => g12.part), D16 = x8(), X4 = we(() => D16.locale), Y10 = we(() => D16.enableDrag), A20 = we(() => D16.updateEntryPlaceholderRect), Z7 = g11(), s23 = we(() => Z7.current), u23 = we(() => Pf(s23) ? Pf(s23).index : -1), E12 = we(() => Pf(s23) ? Pf(s23).id : null), F14 = we(() => Pf(s23) ? Pf(s23).outside : false), W7 = we(() => !!Pf(s23)), $14 = p16(), v18 = we(() => $14.current), C17 = we(() => Pf(v18) ? Pf(v18).id : null), b20 = we(() => Pf(v18) ? Pf(v18).remove : null);
+    const Q8 = we(() => g12.part), D16 = x8(), X4 = we(() => D16.locale), Y10 = we(() => D16.enableDrag), A20 = we(() => D16.updateEntryPlaceholderRect), Z7 = g11(), s23 = we(() => Z7.current), u23 = we(() => Pf(s23) ? Pf(s23).index : -1), E12 = we(() => Pf(s23) ? Pf(s23).id : null), F14 = we(() => Pf(s23) ? Pf(s23).outside : false), W7 = we(() => !!Pf(s23)), $14 = p16(), v19 = we(() => $14.current), C17 = we(() => Pf(v19) ? Pf(v19).id : null), b20 = we(() => Pf(v19) ? Pf(v19).remove : null);
     let q12 = ue(void 0);
     Fn(() => {
       if (!Pf(W7))
@@ -9720,12 +9720,12 @@
   var ot = A10('<fieldset><legend class="implicit"> </legend> <!></fieldset> <!> <!>', 1);
   function bt2(h22, r24) {
     C4(r24, true);
-    let _13 = er(r24, "part", 3, void 0), x16 = er(r24, "class", 3, void 0), S18 = er(r24, "legendId", 3, void 0), v18 = k2(r24, rt2), s23;
+    let _13 = er(r24, "part", 3, void 0), x16 = er(r24, "class", 3, void 0), S18 = er(r24, "legendId", 3, void 0), v19 = k2(r24, rt2), s23;
     const y16 = we(x16), b20 = we(_13);
     Fn(() => {
       x6(s23, r24.dataset);
     });
-    const k10 = we(() => Pf(y16)), C17 = we(() => C10("entry", Pf(k10))), z12 = we(() => D9(v18)), d24 = x7(), o32 = we(() => d24.currentSize), i21 = we(() => d24.targetSize), E12 = C15(), P15 = we(() => E12.current.name), l29 = we(() => Pf(o32) && Pf(i21)), w17 = we(() => Pf(l29) ? Pf(i21).width - Pf(o32).width : 0), I18 = we(() => Pf(l29) ? Pf(i21).height - Pf(o32).height : 0), T18 = we(() => `0px ${Pf(w17)}px ${Pf(I18)}px 0px`);
+    const k10 = we(() => Pf(y16)), C17 = we(() => C10("entry", Pf(k10))), z12 = we(() => D9(v19)), d24 = x7(), o32 = we(() => d24.currentSize), i21 = we(() => d24.targetSize), E12 = C15(), P15 = we(() => E12.current.name), l29 = we(() => Pf(o32) && Pf(i21)), w17 = we(() => Pf(l29) ? Pf(i21).width - Pf(o32).width : 0), I18 = we(() => Pf(l29) ? Pf(i21).height - Pf(o32).height : 0), T18 = we(() => `0px ${Pf(w17)}px ${Pf(I18)}px 0px`);
     var c25 = ot(), n22 = h9(c25);
     kt(n22, () => ({
       class: Pf(C17),
@@ -9870,9 +9870,9 @@
     const d24 = new MutationObserver(([t24]) => {
       _13(Pf(o32)) && (X(a25, "ready"), d24.disconnect());
     });
-    let v18 = false;
+    let v19 = false;
     Fn(() => {
-      v18 || (_13(Pf(o32)) ? (X(m19, false), X(a25, "ready")) : d24.observe(Pf(o32), { childList: true }), v18 = true);
+      v19 || (_13(Pf(o32)) ? (X(m19, false), X(a25, "ready")) : d24.observe(Pf(o32), { childList: true }), v19 = true);
     }), Fn(() => {
       !A20() && !c25() && (X(m19, false), X(a25, "ready")), c25() && X(a25, "frozen");
     });
@@ -10081,9 +10081,9 @@
         label: D8(o32, e22, e22.busy)
       };
     }
-    const y16 = we(() => Q8(Pf(z12), Pf(V5))), v18 = new c13(0);
+    const y16 = we(() => Q8(Pf(z12), Pf(V5))), v19 = new c13(0);
     Fn(() => {
-      v18.set(Pf(y16) ? 1 : 0, { instant: Pf(P15) });
+      v19.set(Pf(y16) ? 1 : 0, { instant: Pf(P15) });
     });
     let k10 = ue(void 0);
     Fn(() => {
@@ -10235,11 +10235,11 @@
                 return Pf(P15);
               }
             })), gn(() => {
-              I7(m19, "part", `${Pf(g12)}-pile`), x16 = e8(m19, "", x16, { opacity: v18.current });
+              I7(m19, "part", `${Pf(g12)}-pile`), x16 = e8(m19, "", x16, { opacity: v19.current });
             }), $4(c25, m19);
           };
           p10(_13, (c25) => {
-            v18.current > 0 && c25(X4);
+            v19.current > 0 && c25(X4);
           });
         }
         $4(r24, o32);
@@ -11170,7 +11170,7 @@
           ), a25)
             return false;
         }
-        async function v18(t24) {
+        async function v19(t24) {
           const { shouldValidate: a25 } = c25;
           if (!a25)
             return;
@@ -11216,7 +11216,7 @@
               return;
             }
             if (c25.shouldValidate && e22 === null) {
-              i21(t24.id, v18);
+              i21(t24.id, v19);
               return;
             }
             a25 === true && i21(t24.id, N13);
@@ -11341,7 +11341,7 @@
         removeEntries: b20,
         updateEntry: m19,
         setExtensionState: k10,
-        getEntryExtensionState: v18,
+        getEntryExtensionState: v19,
         setEntryExtensionState: S18
       } = r24;
       let t24, o32;
@@ -11368,7 +11368,7 @@
         }
       );
       function i21() {
-        t24.setSetEntriesCallback(l29), t24.setInsertEntriesCallback(p25), t24.setRemoveEntriesCallback(b20), t24.setUpdateEntryCallback(m19), t24.setSetEntryExtensionStateCallback(S18), t24.setGetEntryExtensionStateCallback(v18), t24.setPushTaskCallback(u23), t24.setAbortTaskCallback(y16), t24.onSetEntries(d24());
+        t24.setSetEntriesCallback(l29), t24.setInsertEntriesCallback(p25), t24.setRemoveEntriesCallback(b20), t24.setUpdateEntryCallback(m19), t24.setSetEntryExtensionStateCallback(S18), t24.setGetEntryExtensionStateCallback(v19), t24.setPushTaskCallback(u23), t24.setAbortTaskCallback(y16), t24.onSetEntries(d24());
       }
       function C17(e22) {
         t24?.onRemoveEntry(e22);
@@ -12014,7 +12014,7 @@
                 file: f17
               });
             }
-            const v18 = {
+            const v19 = {
               state: {
                 [e22]: null,
                 [s23]: null
@@ -12032,7 +12032,7 @@
             };
             if (y16 ? await y16(r24, t24, {
               signal: o32
-            }) !== false && E12(t24, v18) : E12(t24, v18), c25) {
+            }) !== false && E12(t24, v19) : E12(t24, v19), c25) {
               D16(t24);
               return;
             }
@@ -12154,7 +12154,7 @@
           });
         }
         async function q12(t24) {
-          const { valueKey: o32, parallel: e22, actionLoad: s23, actionStore: a25, actionAbort: u23, shouldStore: r24 } = i21, c25 = t24.state[a25], v18 = t24.state[s23], f17 = t24.state[u23], et2 = t24.state[o32], x16 = L12(t24), { canStore: T18 = null } = C17(t24), h22 = x16?.code === "STORE_BUSY", _13 = !b2(et2) && !h22;
+          const { valueKey: o32, parallel: e22, actionLoad: s23, actionStore: a25, actionAbort: u23, shouldStore: r24 } = i21, c25 = t24.state[a25], v19 = t24.state[s23], f17 = t24.state[u23], et2 = t24.state[o32], x16 = L12(t24), { canStore: T18 = null } = C17(t24), h22 = x16?.code === "STORE_BUSY", _13 = !b2(et2) && !h22;
           if (T18 === null) {
             d24(t24.id, V5);
             return;
@@ -12168,7 +12168,7 @@
             return;
           }
           const ot2 = !b2(O12);
-          if (_13 && !a2(t24.file) && ot2 && v18 === true) {
+          if (_13 && !a2(t24.file) && ot2 && v19 === true) {
             d24(t24.id, Q8, { parallel: e22 });
             return;
           }
@@ -12266,7 +12266,7 @@
           canTransformEntry: I18 = (t24) => M(t24) && c2(t24.file),
           prepareTransformEntry: N13 = void 0
         } = U12(R12, A20);
-        async function v18(t24, { signal: o32 }) {
+        async function v19(t24, { signal: o32 }) {
           const { actionTransform: n22, actionLoad: s23, shouldTransform: r24 } = f17;
           if (F(N13)) {
             t24 = p25(t24, {
@@ -12480,7 +12480,7 @@
             return;
           }
           if (E12 && a25) {
-            m19(t24.id, v18, { parallel: s23 });
+            m19(t24.id, v19, { parallel: s23 });
             return;
           }
         }
@@ -12493,6 +12493,40 @@
       }
     });
   }
+
+  // node_modules/filepond/esm/extensions/clipboard-source.js
+  var v16 = z8({
+    name: "ClipboardSource",
+    type: "source",
+    props: {
+      shouldHandlePaste: () => true,
+      preventAddEntries: void 0
+    },
+    factory: ({ props: o32, didSetProps: n22 }, { insertEntries: a25, setExtensionState: i21 }) => {
+      let t24;
+      function s23(e22) {
+        const { shouldHandlePaste: d24, preventAddEntries: p25 } = o32;
+        if (p25 || !e22.clipboardData || !d24(e22))
+          return;
+        const { items: c25, files: r24 } = e22.clipboardData;
+        (!r24 || !r24.length) && ![...c25].some((l29) => l29.kind === "file") || (e22.preventDefault(), e22.stopPropagation(), a25({
+          src: e22.clipboardData,
+          origin: "clipboard"
+        }));
+      }
+      return n22(() => {
+        t24?.(), t24 = O9(document.documentElement, "paste", s23), i21({
+          source: {
+            type: "paste"
+          }
+        });
+      }), {
+        destroy: () => {
+          t24?.();
+        }
+      };
+    }
+  });
 
   // node_modules/filepond/esm/utils/functionToBlob.js
   var o30 = (t24) => new Blob(["(", typeof t24 == "function" ? t24.toString() : t24, ")()"], {
@@ -12514,7 +12548,7 @@
   }
   function K6(n22, m19, R12 = {}) {
     return new Promise((h22, f17) => {
-      const S18 = navigator.hardwareConcurrency, b20 = ({ fn: a25, args: v18, options: y16, abortQueuedTask: L12, promise: i21 }) => {
+      const S18 = navigator.hardwareConcurrency, b20 = ({ fn: a25, args: v19, options: y16, abortQueuedTask: L12, promise: i21 }) => {
         const { signal: o32, transferList: M14 = [], onprogress: W7 } = y16;
         if (o32?.aborted) {
           i21.reject(o32.reason);
@@ -12534,7 +12568,7 @@
             t24 = {
               fn: a25,
               fnStr: d24,
-              args: v18,
+              args: v19,
               options: y16,
               abortQueuedTask: c25,
               promise: { resolve: h22, reject: f17 }
@@ -12580,7 +12614,7 @@
           a(s21, (T18) => T18 === g12), a20(() => {
             e22.busy = false, b20(g12);
           });
-        }, o32?.addEventListener("abort", w17, { once: true }), e22.worker.postMessage(v18, M14);
+        }, o32?.addEventListener("abort", w17, { once: true }), e22.worker.postMessage(v19, M14);
       };
       b20({ fn: n22, args: m19, options: R12, promise: { resolve: h22, reject: f17 } });
     });
@@ -12902,7 +12936,7 @@
       workersURL: void 0,
       shouldTransform: () => true
     },
-    factory: ({ props: v18, extensionName: z12 }) => ({
+    factory: ({ props: v19, extensionName: z12 }) => ({
       canTransformEntry: (o32) => M(o32) && x(o32.file) && !/svg/i.test(o32.file.type),
       transformEntry: async (o32, { signal: c25 }) => {
         const {
@@ -12915,7 +12949,7 @@
           compression: E12,
           type: I18,
           workersURL: R12
-        } = v18, { file: s23 } = o32, x16 = [...o32.extensionState[z12].history ?? []], h22 = await y14(s23);
+        } = v19, { file: s23 } = o32, x16 = [...o32.extensionState[z12].history ?? []], h22 = await y14(s23);
         if (h22 === null || w8(h22))
           throw "Failed to read image size";
         const e22 = P7(L5(h22, f17), Math.round);
@@ -13457,7 +13491,7 @@
   var u22 = {
     link: "Link"
   };
-  var v16 = {
+  var v17 = {
     camera: "Camera",
     capture: "Capture",
     record: "Record"
@@ -13465,7 +13499,7 @@
   var h20 = {
     ...p24,
     ...u22,
-    ...v16
+    ...v17
   };
   var f15 = {
     ...i18,
@@ -13514,7 +13548,7 @@
   var Mt = A10("<media-pane><!></media-pane>", 2);
   function Bt(J8, a25) {
     C4(a25, true);
-    let m19 = er(a25, "mediaWidth", 7, void 0), c25 = er(a25, "mediaHeight", 7, void 0), x16 = er(a25, "mediaVisible", 7, void 0), _13 = er(a25, "mediaLoading", 7, true), M14 = er(a25, "mediaObjectFit", 3, "cover"), A20 = er(a25, "mediaInitialScalar", 3, 1), F14 = er(a25, "mediaInitialOpacity", 3, 1), v18 = er(a25, "mediaAnimateIn", 7, true), y16 = er(a25, "overflowAmount", 3, 10), h22 = er(a25, "enableParallax", 3, true);
+    let m19 = er(a25, "mediaWidth", 7, void 0), c25 = er(a25, "mediaHeight", 7, void 0), x16 = er(a25, "mediaVisible", 7, void 0), _13 = er(a25, "mediaLoading", 7, true), M14 = er(a25, "mediaObjectFit", 3, "cover"), A20 = er(a25, "mediaInitialScalar", 3, 1), F14 = er(a25, "mediaInitialOpacity", 3, 1), v19 = er(a25, "mediaAnimateIn", 7, true), y16 = er(a25, "overflowAmount", 3, 10), h22 = er(a25, "enableParallax", 3, true);
     const H10 = { stiffness: 0.1, damping: 0.8, precision: 0.01 }, T18 = new c13(F14(), H10), W7 = new c13(A20(), H10), j16 = we(x8), L12 = we(() => Pf(j16).springOptions), K8 = we(() => Pf(j16).reduceMotion), N13 = x7(), O12 = we(() => N13.currentScale);
     let p25 = ue(null);
     const n22 = new c13(void 0);
@@ -13530,11 +13564,11 @@
     const Y10 = we(() => Pf(d24) ? X4(M14())(Pf(l29) / m19(), Pf(s23) / c25()) : null), $14 = we(() => Pf(d24) ? h22() ? X4(M14())((Pf(l29) + y16() * 2) / m19(), (Pf(s23) + y16() * 2) / c25()) - Pf(Y10) : 0 : null), D16 = we(() => Pf(d24) && h22() && n22.current ? (n22.current.x + n22.current.width) / (Pf(B14) + n22.current.width) : null), E12 = we(() => Pf(d24) && h22() && n22.current ? (n22.current.y + n22.current.height) / (Pf(V5) + n22.current.height) : null);
     Fn(() => {
       T18.set(x16() ? 1 : F14(), {
-        instant: v18() ? Pf(b20).instant : true
+        instant: v19() ? Pf(b20).instant : true
       });
     }), Fn(() => {
       W7.set(x16() ? 1 : A20(), {
-        instant: v18() ? Pf(b20).instant : true
+        instant: v19() ? Pf(b20).instant : true
       });
     });
     function tt2(e22, o32, z12) {
@@ -13574,7 +13608,7 @@
       },
       onRenderMedia: (e22) => {
         const { instant: o32 = false } = e22 || {};
-        v18(!o32), x16(true);
+        v19(!o32), x16(true);
       }
     })), d11(w17, () => P6({ onmeasure: it })), gn(() => q12 = e8(w17, "", q12, {
       "--_aspect-ratio": Pf(et2),
@@ -13769,8 +13803,8 @@
     {
       var Z7 = (t24) => {
         var r24 = Re2();
-        Te2(r24, 21, () => Pf(A20), ({ key: i21, file: n22, active: P15, complete: x16, poster: v18, replacesPoster: z12 }) => i21, (i21, n22, P15, x16) => {
-          let v18 = () => Pf(n22).file, z12 = () => Pf(n22).active, $14 = () => Pf(n22).complete, ee2 = () => Pf(n22).poster, Q8 = () => Pf(n22).replacesPoster;
+        Te2(r24, 21, () => Pf(A20), ({ key: i21, file: n22, active: P15, complete: x16, poster: v19, replacesPoster: z12 }) => i21, (i21, n22, P15, x16) => {
+          let v19 = () => Pf(n22).file, z12 = () => Pf(n22).active, $14 = () => Pf(n22).complete, ee2 = () => Pf(n22).poster, Q8 = () => Pf(n22).replacesPoster;
           var u23 = Me();
           gn(() => Ut(u23, "active", z12())), gn(() => Ut(u23, "complete", $14())), gn(() => Ut(u23, "poster", ee2()));
           var te3 = T4(u23);
@@ -13779,7 +13813,7 @@
               let ne = () => (_13?.()).onInitMedia, le = () => (_13?.()).onLoadMedia, se = () => (_13?.()).onRenderMedia;
               xe(ae2, {
                 get file() {
-                  return v18();
+                  return v19();
                 },
                 get resizeQuality() {
                   return U12();
@@ -13794,13 +13828,13 @@
                   X(S18, s23, true), ne()();
                 },
                 onload: (s23) => {
-                  X(L12, true), W7(v18()), le()(s23);
+                  X(L12, true), W7(v19()), le()(s23);
                 },
                 onrender: ({ didRestore: s23 }) => {
                   X(O12, true), se()({ instant: s23 });
                 },
                 onerror: (s23) => {
-                  X4(v18(), s23);
+                  X4(v19(), s23);
                 }
               });
             };
@@ -17401,8 +17435,28 @@
       height: rect.height * frame.scaleY
     };
   }
+  function focusedElement() {
+    let element = document.activeElement;
+    while (element.shadowRoot?.activeElement) {
+      element = element.shadowRoot.activeElement;
+    }
+    return element === document.body ? null : element;
+  }
+  function returnFocus(previous, opener) {
+    setTimeout(() => {
+      if (opener === null || !previous.isConnected || focusedElement() !== null) {
+        return;
+      }
+      opener.focus({ preventScroll: true });
+      if (focusedElement() !== opener) {
+        previous.focus({ preventScroll: true });
+      }
+    });
+  }
   function openCropDialog(file, settings, previousCrop, signal) {
     return new Promise((resolve, reject) => {
+      const previousFocus = document.activeElement;
+      const opener = focusedElement();
       const { labels } = settings;
       const previousRect = previousCrop?.rect ?? null;
       const objectUrl = URL.createObjectURL(file);
@@ -17541,6 +17595,7 @@
         URL.revokeObjectURL(objectUrl);
         dialog.close();
         dialog.remove();
+        returnFocus(previousFocus, opener);
       };
       const finish = (result) => {
         close();
@@ -17988,23 +18043,54 @@
   function acceptsOneFile(element) {
     return element.maxFiles === 1;
   }
-  function createReplacingExtensions(element) {
-    const props = (values) => acceptsOneFile(element) ? { ...values, preventAddEntries: false } : values;
-    const replace = (manager) => ({
-      ...manager,
-      insertEntries: (entries, index) => {
-        if (acceptsOneFile(element) && [entries].flat().length > 0) {
-          manager.removeEntries();
+  function replacing(element) {
+    return {
+      props: (values) => acceptsOneFile(element) ? { ...values, preventAddEntries: false } : values,
+      replace: (manager) => ({
+        ...manager,
+        insertEntries: (entries, index) => {
+          if (acceptsOneFile(element) && [entries].flat().length > 0) {
+            manager.removeEntries();
+          }
+          manager.insertEntries(entries, index);
         }
-        manager.insertEntries(entries, index);
-      }
-    });
+      })
+    };
+  }
+  function createReplacingExtensions(element) {
+    const { props, replace } = replacing(element);
     const keep = (manager) => manager;
     return [
       adaptExtension(L6, { context: replace, props }),
       adaptExtension(w16, { context: replace, props }),
       adaptExtension(h18, { context: keep, props }),
       adaptExtension(v15, { context: keep, props })
+    ];
+  }
+  function hasFocus(element) {
+    return element.contains(element.getRootNode().activeElement ?? null);
+  }
+  function toPastedFiles(transfer) {
+    return Array.from(transfer.files, (file) => {
+      if (file.name !== "") {
+        return file;
+      }
+      const name = file.type.startsWith("image/") ? "image" : "file";
+      return A14(file, `${name}${z7(file.type, { jpeg: "jpg" }) ?? ""}`);
+    });
+  }
+  function createPasteSource(element) {
+    const { props, replace } = replacing(element);
+    const insertFiles = (manager) => ({
+      ...manager,
+      insertEntries: (entries, index) => manager.insertEntries(
+        [entries].flat().flatMap(({ origin, src }) => toPastedFiles(src).map((file) => ({ src: file, origin }))),
+        index
+      )
+    });
+    return [
+      adaptExtension(v16, { context: (manager) => insertFiles(replace(manager)), props }),
+      { shouldHandlePaste: () => hasFocus(element) && !element.matches(":disabled") }
     ];
   }
   function createExtensions(config) {
@@ -18130,7 +18216,11 @@
   function configure(element, config, extensions, cropField) {
     const encoded = config.encoded === true;
     const controllers = [];
-    const list = [...extensions, ...createReplacingExtensions(element)];
+    const list = [...extensions];
+    if (config.paste !== false) {
+      list.push(createPasteSource(element));
+    }
+    list.push(...createReplacingExtensions(element));
     if (encoded) {
       const { controller, extension } = mirrorValues(element);
       controllers.push(controller);

@@ -54,6 +54,10 @@
     </file-pond>
     <input type="hidden" id="upload-cover-crop" name="Upload[cover_crop]" form="detached">
 
+    <!-- Controls of the page that keep their own pastes: a text field and an editable element, outside every form. -->
+    <input type="text" id="note" aria-label="Note">
+    <div id="editor" contenteditable="true" aria-label="Editor">Notes</div>
+
     <script src="/src/asset/dist/yii2-filepond.min.js"></script>
     <script>
         window.globalsAdded = Object.keys(window)

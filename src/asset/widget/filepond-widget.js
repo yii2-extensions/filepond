@@ -6,10 +6,11 @@
  * `<file-pond><input type="file" id="..."></file-pond>` and calls `yii2FilePond.create(id, config)`. The runtime
  * defines the `<file-pond>` element once and configures each element on its own: extensions from an explicit registry,
  * the entry template, the locale, seeded entries and their restoration on form reset, the replacement of the entry of a
- * single-file element, encoded submission through hidden inputs, the crop companion field and the `files` list read by
- * Yii's client-side file validation.
+ * single-file element, files pasted while the element has the focus, encoded submission through hidden inputs, the crop
+ * companion field and the `files` list read by Yii's client-side file validation.
  */
 import { createExtension, defineFilePond } from 'filepond';
+import { ClipboardSource } from 'filepond/extensions/clipboard-source.js';
 import { DataURLStore } from 'filepond/extensions/data-url-store.js';
 import { EntryListView } from 'filepond/extensions/entry-list-view.js';
 import { FileExtensionValidator } from 'filepond/extensions/file-extension-validator.js';
@@ -414,6 +415,27 @@ function acceptsOneFile(element) {
 }
 
 /**
+ * Returns the adapters that make an extension adding entries replace the entry of an element that accepts one file:
+ * `props` gives the extension `preventAddEntries: false` while the element accepts one file, and `replace` removes the
+ * current entry before the extension inserts at least one entry.
+ */
+function replacing(element) {
+  return {
+    props: (values) => (acceptsOneFile(element) ? { ...values, preventAddEntries: false } : values),
+    replace: (manager) => ({
+      ...manager,
+      insertEntries: (entries, index) => {
+        if (acceptsOneFile(element) && [entries].flat().length > 0) {
+          manager.removeEntries();
+        }
+
+        manager.insertEntries(entries, index);
+      },
+    }),
+  };
+}
+
+/**
  * Returns FilePond's default extensions that add entries, adapted so that a file the user picks or drops replaces the
  * entry of an element that accepts one file, as FilePond 4 did.
  *
@@ -421,24 +443,14 @@ function acceptsOneFile(element) {
  * `preventAddEntries`, which disables the browse button, the file picker and dropping, and it discards an entry
  * inserted past `maxFiles`. The adapted `FileInputSource` and `EntryListView` remove the current entry before they
  * insert a picked or dropped file, and the four extensions that read `preventAddEntries` receive `false` while the
- * element accepts one file. Elements that accept several files keep FilePond's behavior. The `<file-pond>` element of
- * FilePond 5.0.6 installs no paste source.
+ * element accepts one file. Elements that accept several files keep FilePond's behavior. The paste source,
+ * {@link createPasteSource}, replaces the entry the same way.
  *
  * @param {HTMLElement} element FilePond element.
  * @returns {Array} Adapted `FileInputSource`, `EntryListView`, `SourceDescriptionView` and `SourceListView`.
  */
 export function createReplacingExtensions(element) {
-  const props = (values) => (acceptsOneFile(element) ? { ...values, preventAddEntries: false } : values);
-  const replace = (manager) => ({
-    ...manager,
-    insertEntries: (entries, index) => {
-      if (acceptsOneFile(element) && [entries].flat().length > 0) {
-        manager.removeEntries();
-      }
-
-      manager.insertEntries(entries, index);
-    },
-  });
+  const { props, replace } = replacing(element);
   const keep = (manager) => manager;
 
   return [
@@ -446,6 +458,74 @@ export function createReplacingExtensions(element) {
     adaptExtension(EntryListView, { context: replace, props }),
     adaptExtension(SourceDescriptionView, { context: keep, props }),
     adaptExtension(SourceListView, { context: keep, props }),
+  ];
+}
+
+/**
+ * Whether the keyboard focus is on the element: the document, or the shadow root that holds the element, reports the
+ * element or one of its descendants as its focused element. Browsers report the focus on a part of the element's own
+ * shadow tree, such as its browse button, an entry button, or the drop area the user clicked, as the focus on the
+ * element.
+ *
+ * @param {HTMLElement} element FilePond element.
+ * @returns {boolean} Whether the element has the focus.
+ */
+export function hasFocus(element) {
+  return element.contains(element.getRootNode().activeElement ?? null);
+}
+
+/**
+ * Returns the files of the clipboard data of a `paste` event, in clipboard order. A file without a name is named
+ * `image`, or `file` when its type is not an image type, followed by the extension of its type, such as `image.png`,
+ * the name Chromium and Firefox give a pasted image, because PHP drops a multipart upload with an empty file name.
+ *
+ * @param {DataTransfer} transfer Clipboard data.
+ * @returns {File[]} Pasted files.
+ */
+export function toPastedFiles(transfer) {
+  return Array.from(transfer.files, (file) => {
+    if (file.name !== '') {
+      return file;
+    }
+
+    const name = file.type.startsWith('image/') ? 'image' : 'file';
+
+    return updateFilename(file, `${name}${getExtensionFromMimeType(file.type, { jpeg: 'jpg' }) ?? ''}`);
+  });
+}
+
+/**
+ * Returns FilePond's `ClipboardSource` adapted to the element, with its props: the element takes the files pasted while
+ * it has the focus the way it takes the files the user picks.
+ *
+ * Every source listens for `paste` on the document element, so each element sees every paste. The element handles a
+ * paste only while it has the focus, see {@link hasFocus}, and is not disabled by its `disabled` attribute or a disabled
+ * `<fieldset>`; FilePond's source then also needs files on the clipboard and, in a list that accepts several files,
+ * room for another entry. It cancels the paste it handles and stops its propagation, so bubbling `document` and `window`
+ * listeners do not receive it. Every other paste, such as text pasted into a field, a paste while another element or
+ * nothing has the focus, or a paste without files, is left to the page and its default action.
+ *
+ * The adapted source inserts the files of the clipboard, see {@link toPastedFiles}, instead of the clipboard data, which
+ * FilePond 5.0.6 reads into an entry without a file for each text item next to the files, such as the HTML a browser
+ * copies with an image. An element that accepts one file replaces its entry with the first pasted file, as
+ * {@link createReplacingExtensions} does for picked and dropped files.
+ *
+ * @param {HTMLElement} element FilePond element.
+ * @returns {Array} Extension tuple of the adapted `ClipboardSource` and its `shouldHandlePaste` prop.
+ */
+export function createPasteSource(element) {
+  const { props, replace } = replacing(element);
+  const insertFiles = (manager) => ({
+    ...manager,
+    insertEntries: (entries, index) => manager.insertEntries(
+      [entries].flat().flatMap(({ origin, src }) => toPastedFiles(src).map((file) => ({ src: file, origin }))),
+      index,
+    ),
+  });
+
+  return [
+    adaptExtension(ClipboardSource, { context: (manager) => insertFiles(replace(manager)), props }),
+    { shouldHandlePaste: () => hasFocus(element) && !element.matches(':disabled') },
   ];
 }
 
@@ -677,7 +757,14 @@ export function restoreOnReset(element, entries) {
 function configure(element, config, extensions, cropField) {
   const encoded = config.encoded === true;
   const controllers = [];
-  const list = [...extensions, ...createReplacingExtensions(element)];
+  const list = [...extensions];
+
+  // Like the widget's `paste` property, paste is on unless the configuration sets it to `false`.
+  if (config.paste !== false) {
+    list.push(createPasteSource(element));
+  }
+
+  list.push(...createReplacingExtensions(element));
 
   if (encoded) {
     const { controller, extension } = mirrorValues(element);
@@ -753,7 +840,8 @@ export function destroy(id) {
  * class `filepond`, or with the attributes its previous element had when it was destroyed. Configuration keys:
  * `extensions` (`{ name: options }` from the registry), `cropper` (`CropperTransform` props plus `inputId` of the crop
  * field, which multipart mode writes, see {@link syncCropField}), `pdfPreview` (`{ height, labels }` of the PDF view,
- * or `null`), `encoded`, `entries`, `locale`, `noAttribution` and `workersUrl`.
+ * or `null`), `paste` (`false` turns off pasting, see {@link createPasteSource}), `encoded`, `entries`, `locale`,
+ * `noAttribution` and `workersUrl`.
  *
  * @param {string} id Input id.
  * @param {Object} [config] Widget configuration.

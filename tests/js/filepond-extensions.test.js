@@ -7,11 +7,12 @@ import { ValueCallbackStore } from 'filepond/extensions/value-callback-store.js'
 
 /**
  * Tests of the package's own FilePond extensions (`CropperTransform`, `DisabledStateSync`), of the adapted FilePond
- * extensions (`ImageBitmapTransform`, the extensions that add entries) and of the crop field synchronisation against the
- * real FilePond entry tree, extension manager and `ValueCallbackStore`, without the `<file-pond>` element, which jsdom
- * cannot host. A host element exposes `ValueCallbackStore`, `currentEntries` and `on()` the way the FilePond element
- * proxies them. `ImageBitmapTransform` is wrapped to record the context it receives, because jsdom cannot decode images
- * to run the transform itself.
+ * extensions (`ImageBitmapTransform`, the extensions that add entries, the paste source) and of the crop field
+ * synchronisation against the real FilePond entry tree, extension manager, `ValueCallbackStore` and `ClipboardSource`,
+ * without the `<file-pond>` element, which jsdom cannot host. A host element exposes `ValueCallbackStore`,
+ * `currentEntries` and `on()` the way the FilePond element proxies them. `ImageBitmapTransform` is wrapped to record the
+ * context it receives, because jsdom cannot decode images to run the transform itself. jsdom has no `ClipboardEvent`, so
+ * paste events are plain cancelable events carrying a `clipboardData` object with `files` and `items`.
  */
 const transform = vi.hoisted(() => ({ contexts: [] }));
 
@@ -49,9 +50,12 @@ const {
   DisabledStateSync,
   EXTENSIONS,
   adaptExtension,
+  createPasteSource,
   createReplacingExtensions,
+  hasFocus,
   matchExtensionToType,
   syncCropField,
+  toPastedFiles,
 } = await import('../../src/asset/widget/filepond-widget.js');
 
 /**
@@ -637,6 +641,205 @@ describe('FilePond extensions', () => {
 
       expect(manager.getExtensionProperties('SourceListView').preventAddEntries).toBe(true);
       expect([input.disabled, list.drop]).toEqual([true, false]);
+    });
+  });
+
+  describe('paste source', () => {
+    /**
+     * Returns a focusable element standing in for the FilePond element, attached to the page.
+     */
+    function createHost(maxFiles = Infinity, parent = document.body) {
+      const host = document.createElement('div');
+
+      host.tabIndex = 0;
+      host.maxFiles = maxFiles;
+      parent.append(host);
+
+      return host;
+    }
+
+    function createPastePond(host, entries = []) {
+      return createPond([createPasteSource(host)], entries);
+    }
+
+    /**
+     * Dispatches a paste event at the focused element, as the browser does, and returns it.
+     */
+    function paste(files, items = files.map(() => ({ kind: 'file' }))) {
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+
+      Object.defineProperty(event, 'clipboardData', { value: { files, items } });
+      document.activeElement.dispatchEvent(event);
+
+      return event;
+    }
+
+    function names(entryTree) {
+      return entryTree.entries.map((entry) => entry.name);
+    }
+
+    test('adapts FilePond\'s clipboard source with the focus rule', () => {
+      const host = createHost();
+      const [source, props] = createPasteSource(host);
+
+      expect([source.name, source.type], 'The source replaces FilePond\'s by name.').toEqual([
+        'ClipboardSource',
+        'source',
+      ]);
+      expect(Object.keys(props), 'Only the paste decision is set.').toEqual(['shouldHandlePaste']);
+    });
+
+    test('inserts the pasted files of the focused element, in clipboard order, and cancels the paste', () => {
+      const host = createHost();
+      const { entryTree } = createPastePond(host, [seeded('kept.png')]);
+      const files = [image('a.png'), image('b.png')];
+
+      host.focus();
+
+      const event = paste(files, [{ kind: 'string' }, { kind: 'file' }, { kind: 'file' }]);
+
+      expect(event.defaultPrevented, 'A handled paste is cancelled.').toBe(true);
+      expect(names(entryTree), 'Pasted files are added after the entries.').toEqual(['kept.png', 'a.png', 'b.png']);
+      expect(entryTree.entries.slice(1).map(({ file, origin }) => [file, origin]), 'Each entry holds its file.').toEqual(
+        files.map((file) => [file, 'clipboard']),
+      );
+    });
+
+    test('takes a paste while a descendant of the element has the focus', () => {
+      const host = createHost();
+      const button = document.createElement('button');
+      const { entryTree } = createPastePond(host);
+
+      host.append(button);
+      button.focus();
+
+      expect(paste([image('a.png')]).defaultPrevented).toBe(true);
+      expect(names(entryTree)).toEqual(['a.png']);
+    });
+
+    test.each([
+      ['a text field', () => document.body.appendChild(document.createElement('input'))],
+      ['another element', () => createHost()],
+      ['nothing', () => document.body],
+    ])('leaves a paste alone while %s has the focus', (_label, create) => {
+      const host = createHost();
+      const { entryTree } = createPastePond(host);
+      const other = create();
+
+      other.focus();
+
+      expect(document.activeElement, 'The focus is outside the element.').toBe(other);
+      expect(paste([image('a.png')]).defaultPrevented, 'The paste is not cancelled.').toBe(false);
+      expect(names(entryTree)).toEqual([]);
+    });
+
+    test('leaves a paste without files alone', () => {
+      const host = createHost();
+      const { entryTree } = createPastePond(host);
+
+      host.focus();
+
+      expect(paste([], [{ kind: 'string' }]).defaultPrevented).toBe(false);
+      expect(names(entryTree)).toEqual([]);
+    });
+
+    test('leaves a paste alone while the focused element is disabled', () => {
+      const host = createHost();
+      const { entryTree } = createPastePond(host);
+      const matches = vi.spyOn(host, 'matches').mockReturnValue(true);
+
+      host.focus();
+
+      expect(paste([image('a.png')]).defaultPrevented).toBe(false);
+      expect(matches, 'The disabled state is read from the element.').toHaveBeenCalledWith(':disabled');
+      expect(names(entryTree)).toEqual([]);
+    });
+
+    test('replaces the entry with the pasted file in single-file mode', () => {
+      const host = createHost(1);
+      const { entryTree, manager } = createPastePond(host, [seeded('kept.png')]);
+
+      manager.propagateExtensionProperty('preventAddEntries', true);
+      host.focus();
+
+      expect(manager.getExtensionProperties('ClipboardSource').preventAddEntries, 'Adding stays enabled.').toBe(false);
+      expect(paste([image('new.png')]).defaultPrevented).toBe(true);
+      expect(names(entryTree)).toEqual(['new.png']);
+    });
+
+    test('keeps the entry of a single-file element when the clipboard holds no readable file', () => {
+      const host = createHost(1);
+      const { entryTree } = createPastePond(host, [seeded('kept.png')]);
+
+      host.focus();
+      paste([], [{ kind: 'file' }]);
+
+      expect(names(entryTree)).toEqual(['kept.png']);
+    });
+
+    test('leaves a paste alone while the list that accepts several files is full', () => {
+      const host = createHost(2);
+      const { entryTree, manager } = createPastePond(host, [seeded('a.png'), seeded('b.png')]);
+
+      manager.propagateExtensionProperty('preventAddEntries', true);
+      host.focus();
+
+      expect(paste([image('c.png')]).defaultPrevented).toBe(false);
+      expect(names(entryTree)).toEqual(['a.png', 'b.png']);
+    });
+
+    test('stops listening once destroyed', () => {
+      const host = createHost();
+      const { entryTree, manager } = createPastePond(host);
+
+      manager.destroy();
+      host.focus();
+
+      expect(paste([image('a.png')]).defaultPrevented).toBe(false);
+      expect(names(entryTree)).toEqual([]);
+    });
+
+    test('reads the focus of the shadow root that holds the element', () => {
+      const outer = document.createElement('div');
+
+      document.body.append(outer);
+
+      const root = outer.attachShadow({ mode: 'open' });
+      const host = createHost(Infinity, root);
+      const other = createHost(Infinity, root);
+
+      host.focus();
+
+      expect(document.activeElement, 'The document reports the outer host.').toBe(outer);
+      expect(hasFocus(host), 'The shadow root reports the element.').toBe(true);
+
+      other.focus();
+
+      expect(hasFocus(host)).toBe(false);
+    });
+
+    test('reports no focus for an element outside the page', () => {
+      expect(hasFocus(document.createElement('div'))).toBe(false);
+    });
+
+    test.each([
+      ['photo.png', 'image/png', 'photo.png'],
+      ['', 'image/png', 'image.png'],
+      ['', 'image/jpeg', 'image.jpg'],
+      ['', 'application/pdf', 'file.pdf'],
+      ['', '', 'file'],
+    ])('names a pasted file %j of type %j as %j', (name, type, expected) => {
+      const file = new File(['data'], name, { type, lastModified: 7 });
+      const [pasted] = toPastedFiles({ files: [file] });
+
+      expect(pasted.name).toBe(expected);
+      expect([pasted.type, pasted.lastModified, pasted.size], 'Type, date and content are kept.').toEqual([type, 7, 4]);
+    });
+
+    test('keeps a named pasted file as given', () => {
+      const file = image('photo.png');
+
+      expect(toPastedFiles({ files: [file] })[0]).toBe(file);
     });
   });
 
