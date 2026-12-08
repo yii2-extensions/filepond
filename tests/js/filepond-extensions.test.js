@@ -3,12 +3,15 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createExtension, createExtensionManager, createFilePondEntryTree, createFilePondExtensionSet } from 'filepond';
+import { ValueCallbackStore } from 'filepond/extensions/value-callback-store.js';
 
 /**
- * Tests of the package's own FilePond extensions (`CropperTransform`, `CropFieldSync`, `DisabledStateSync`) and of the
- * adapted FilePond extensions (`ImageBitmapTransform`, the extensions that add entries) against the real FilePond entry
- * tree and extension manager, without the `<file-pond>` element, which jsdom cannot host. `ImageBitmapTransform` is
- * wrapped to record the context it receives, because jsdom cannot decode images to run the transform itself.
+ * Tests of the package's own FilePond extensions (`CropperTransform`, `DisabledStateSync`), of the adapted FilePond
+ * extensions (`ImageBitmapTransform`, the extensions that add entries) and of the crop field synchronisation against the
+ * real FilePond entry tree, extension manager and `ValueCallbackStore`, without the `<file-pond>` element, which jsdom
+ * cannot host. A host element exposes `ValueCallbackStore`, `currentEntries` and `on()` the way the FilePond element
+ * proxies them. `ImageBitmapTransform` is wrapped to record the context it receives, because jsdom cannot decode images
+ * to run the transform itself.
  */
 const transform = vi.hoisted(() => ({ contexts: [] }));
 
@@ -43,12 +46,12 @@ vi.mock('cropperjs', () => ({
 
 const { CropperTransform, createSettings } = await import('../../src/asset/cropper/filepond-cropper.js');
 const {
-  CropFieldSync,
   DisabledStateSync,
   EXTENSIONS,
   adaptExtension,
   createReplacingExtensions,
   matchExtensionToType,
+  syncCropField,
 } = await import('../../src/asset/widget/filepond-widget.js');
 
 /**
@@ -189,123 +192,177 @@ describe('FilePond extensions', () => {
     });
   });
 
-  describe('CropFieldSync', () => {
-    test('installs as a named view extension', () => {
-      const element = document.createElement('input');
-      const { manager } = createPond([[CropFieldSync, { element }]]);
-      const set = createFilePondExtensionSet([[CropFieldSync, { element }]]);
+  describe('crop field', () => {
+    /**
+     * Creates a host element on a real entry tree and extension manager with FilePond's `ValueCallbackStore`, whose
+     * `onChange` records each posted list the way FilePond's element handler sets its form value.
+     */
+    function createHost(entries = []) {
+      const posted = [];
+      const post = vi.fn((list) => posted.push([...list]));
+      const { entryTree, manager } = createPond([[ValueCallbackStore, { onChange: post }]], entries);
+      const host = document.createElement('div');
+      const field = document.createElement('input');
 
-      expect(manager.getExtensionProperties('CropFieldSync'), 'Props are addressed by name.').toEqual({ element });
-      expect(set, 'The default extension set accepts it.').toContainEqual([CropFieldSync, { element }]);
+      Object.defineProperties(host, {
+        currentEntries: { get: () => entryTree.entries },
+        ValueCallbackStore: {
+          get: () => manager.getExtensionProperties('ValueCallbackStore'),
+          set: (props) => manager.setExtensionProperties('ValueCallbackStore', props),
+        },
+      });
+      host.on = entryTree.on;
+
+      return { entryTree, field, host, manager, post, posted };
+    }
+
+    function names(list) {
+      return list.map((value) => (value instanceof File ? value.name : value));
+    }
+
+    function listed(field) {
+      return field.value === '' ? [] : JSON.parse(field.value).map(({ name, crop }) => [name, crop !== null]);
+    }
+
+    function byName(entryTree, name) {
+      return entryTree.entries.find((entry) => entry.name === name);
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
     });
 
-    test('writes the crops of the entries to the companion field', async () => {
-      const element = document.createElement('input');
-      const openEditor = vi.fn().mockResolvedValueOnce(CROP).mockResolvedValueOnce(null);
-      const { entryTree } = createPond([[CropperTransform, { openEditor }], [CropFieldSync, { element }]]);
-
-      entryTree.insertEntries([image('a.png', 'image/png', 3), image('b.png', 'image/png', 5)]);
-      await vi.waitFor(() => expect(entryNamed(entryTree, 'b.png').extensionState.CropperTransform).toBeDefined());
-
-      expect(element.value, 'Nothing is cropped yet.').toBe('');
-
-      await edit(entryTree, 'b.png');
-      await vi.waitFor(() => expect(element.value).not.toBe(''));
-
-      expect(element.value, 'Every file is listed, uncropped ones with null.').toBe(
-        JSON.stringify([
-          { name: 'a.png', size: 3, crop: null },
-          { name: 'b.png', size: 5, crop: CROP },
-        ]),
-      );
-
-      await edit(entryTree, 'b.png');
-      await vi.waitFor(() => expect(element.value).toBe(''));
+    afterEach(() => {
+      vi.useRealTimers();
     });
 
-    test('lists files with the same name and size in list order', () => {
-      const element = document.createElement('input');
-      const { entryTree } = createPond([[CropFieldSync, { element }]]);
+    test('pins the FilePond value handler the field depends on', () => {
+      const { entryTree, host, post, posted } = createHost();
+      const files = [image('a.png'), image('b.png')];
 
-      entryTree.insertEntries([image('a.png', 'image/png', 3), image('a.png', 'image/png', 3)]);
-      entryTree.updateEntry(entryTree.entries[1], { state: { crop: CROP } });
+      expect(typeof host.ValueCallbackStore.onChange, 'The handler is readable from the store.').toBe('function');
+      expect(host.ValueCallbackStore.onChange, 'It is the handler set on the store.').toBe(post);
 
-      expect(element.value).toBe(
-        JSON.stringify([
-          { name: 'a.png', size: 3, crop: null },
-          { name: 'a.png', size: 3, crop: CROP },
-        ]),
-      );
-    });
+      entryTree.insertEntries(files);
+      vi.runAllTimers();
 
-    test('leaves out entries without a file', () => {
-      const element = document.createElement('input');
-      const { entryTree } = createPond([[CropFieldSync, { element }]], [seeded('kept.png')]);
+      expect(posted.at(-1), 'The entries post their own File objects in list order.').toEqual(files);
+      expect(posted.at(-1)[0], 'The File objects are those of the entries.').toBe(entryTree.entries[0].file);
 
-      entryTree.insertEntries([image('a.png', 'image/png', 3), image('b.png', 'image/png', 4)]);
-      entryTree.insertEntries([{ name: 'blob.png', src: new Blob(['abc']) }]);
-      entryTree.updateEntry(entryTree.entries[2], { state: { crop: CROP } });
+      const calls = post.mock.calls.length;
 
-      expect(entryTree.entries.map((entry) => entry.name), 'The list keeps every entry.').toEqual([
-        'kept.png',
-        'a.png',
-        'b.png',
-        'blob.png',
-      ]);
-      expect(element.value, 'Only entries holding a File are listed.').toBe(
-        JSON.stringify([
-          { name: 'a.png', size: 3, crop: null },
-          { name: 'b.png', size: 4, crop: CROP },
-        ]),
-      );
-    });
-
-    test('leaves out an entry that posts its value instead of its file', () => {
-      const element = document.createElement('input');
-      const { entryTree } = createPond([[CropFieldSync, { element }]]);
-
-      entryTree.insertEntries([
-        { name: 'kept.png', file: image('kept.png', 'image/png', 2), state: { value: 'uploads/kept.png' } },
-        image('a.png', 'image/png', 3),
-      ]);
-      entryTree.updateEntry(entryTree.entries[1], { state: { crop: CROP } });
-
-      expect(element.value).toBe(JSON.stringify([{ name: 'a.png', size: 3, crop: CROP }]));
-    });
-
-    test('lists the name and size of the posted file', () => {
-      const element = document.createElement('input');
-      const { entryTree } = createPond([[CropFieldSync, { element }]]);
-
-      entryTree.insertEntries([image('a.png', 'image/png', 3)]);
-      entryTree.updateEntry(entryTree.entries[0], { name: 'renamed.png', size: 99, state: { crop: CROP } });
-
-      expect(entryTree.entries[0].name, 'The entry name differs from the file name.').toBe('renamed.png');
-      expect(element.value).toBe(JSON.stringify([{ name: 'a.png', size: 3, crop: CROP }]));
-    });
-
-    test('empties the field when no file is cropped', () => {
-      const element = document.createElement('input');
-      const { entryTree } = createPond([[CropFieldSync, { element }]]);
-
-      entryTree.insertEntries([image('a.png', 'image/png', 3), image('b.png', 'image/png', 4)]);
       entryTree.updateEntry(entryTree.entries[0], { state: { crop: CROP } });
-      entryTree.updateEntry(entryTree.entries[0], { state: { crop: null } });
+      vi.runAllTimers();
 
-      expect(element.value).toBe('');
+      expect(post.mock.calls.length, 'An unchanged list is not posted again.').toBe(calls);
+
+      entryTree.sortEntries((left, right) => right.name.localeCompare(left.name));
+
+      expect(names(posted.at(-1)), 'A change right after another is debounced.').toEqual(['a.png', 'b.png']);
+
+      vi.runAllTimers();
+
+      expect(names(posted.at(-1)), 'The deferred call posts the new order.').toEqual(['b.png', 'a.png']);
     });
 
-    test('stops writing once destroyed', async () => {
-      const element = document.createElement('input');
-      const { entryTree, manager } = createPond([[CropFieldSync, { element }]]);
+    test('follows the list FilePond posts through its debounce', () => {
+      const { entryTree, field, host, posted } = createHost();
 
-      manager.destroy();
-      element.value = 'kept';
-      entryTree.insertEntries([image('a.png')]);
-      entryTree.updateEntry(entryTree.entries[0], { state: { crop: CROP } });
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      syncCropField(host, field);
+      entryTree.insertEntries([image('a.png', 'image/png', 3), image('b.png', 'image/png', 3), image('c.png', 'image/png', 3)]);
+      vi.runAllTimers();
+      entryTree.updateEntry(byName(entryTree, 'b.png'), { state: { crop: CROP } });
 
-      expect(element.value).toBe('kept');
+      expect(listed(field), 'A crop applies at once.').toEqual([
+        ['a.png', false],
+        ['b.png', true],
+        ['c.png', false],
+      ]);
+
+      entryTree.sortEntries((left, right) => right.name.localeCompare(left.name));
+      entryTree.sortEntries((left, right) => (left.name === 'b.png' ? -1 : right.name === 'b.png' ? 1 : 0));
+
+      expect(entryTree.entries.map((entry) => entry.name), 'The entries are reordered.').toEqual(['b.png', 'c.png', 'a.png']);
+      expect(names(posted.at(-1)), 'FilePond still posts the previous order.').toEqual(['a.png', 'b.png', 'c.png']);
+      expect(listed(field).map(([name]) => name), 'The field lists what is posted.').toEqual(names(posted.at(-1)));
+      expect(listed(field).find(([name]) => name === 'b.png'), 'The crop stays with its file.').toEqual(['b.png', true]);
+
+      vi.runAllTimers();
+
+      expect(listed(field)).toEqual([
+        ['b.png', true],
+        ['c.png', false],
+        ['a.png', false],
+      ]);
+      expect(names(posted.at(-1))).toEqual(['b.png', 'c.png', 'a.png']);
+    });
+
+    test('keeps the crop of a file removed before FilePond posts again', () => {
+      const { entryTree, field, host, posted } = createHost();
+
+      syncCropField(host, field);
+      entryTree.insertEntries([image('a.png'), image('b.png')]);
+      vi.runAllTimers();
+      entryTree.updateEntry(byName(entryTree, 'a.png'), { state: { crop: CROP } });
+      entryTree.insertEntries([image('c.png')]);
+      entryTree.removeEntries(byName(entryTree, 'a.png').id);
+
+      expect(names(posted.at(-1)), 'The removed file is still posted.').toEqual(['a.png', 'b.png']);
+      expect(listed(field)).toEqual([
+        ['a.png', true],
+        ['b.png', false],
+      ]);
+
+      vi.runAllTimers();
+
+      expect(names(posted.at(-1))).toEqual(['b.png', 'c.png']);
+      expect(field.value, 'Nothing posted is cropped.').toBe('');
+    });
+
+    test('stops writing the field once aborted while FilePond keeps posting', () => {
+      const { entryTree, field, host, post } = createHost();
+      const controller = syncCropField(host, field);
+
+      entryTree.insertEntries([image('a.png'), image('b.png')]);
+      vi.runAllTimers();
+      entryTree.updateEntry(byName(entryTree, 'a.png'), { state: { crop: CROP } });
+
+      const value = field.value;
+
+      controller.abort();
+      entryTree.updateEntry(byName(entryTree, 'b.png'), { state: { crop: CROP } });
+
+      expect(field.value, 'A crop change is no longer written.').toBe(value);
+
+      entryTree.removeEntries(byName(entryTree, 'b.png').id);
+      vi.runAllTimers();
+
+      expect(post, 'FilePond posts the new list.').toHaveBeenLastCalledWith([byName(entryTree, 'a.png').file]);
+      expect(field.value, 'A posted list is no longer written.').toBe(value);
+    });
+
+    test('starts from the files FilePond already posts', () => {
+      const { entryTree, field, host, post } = createHost();
+
+      entryTree.insertEntries([image('a.png'), image('b.png')]);
+      entryTree.updateEntry(entryTree.entries[1], { state: { crop: CROP } });
+      vi.runAllTimers();
+
+      const calls = post.mock.calls.length;
+
+      syncCropField(host, field);
+
+      expect(post.mock.calls.length, 'FilePond does not post an unchanged list again.').toBe(calls);
+      expect(listed(field)).toEqual([
+        ['a.png', false],
+        ['b.png', true],
+      ]);
+
+      entryTree.removeEntries(entryTree.entries[0].id);
+      vi.runAllTimers();
+
+      expect(post, 'FilePond\'s handler keeps posting.').toHaveBeenLastCalledWith([entryTree.entries[0].file]);
+      expect(listed(field)).toEqual([['b.png', true]]);
     });
   });
 

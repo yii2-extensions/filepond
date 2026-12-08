@@ -119,7 +119,10 @@ after zooming out, yields the largest rectangle with the preset ratio inside the
 - In multipart mode the widget renders a hidden input whose value is a JSON array of `{name, size, crop}` objects, one
   per posted file in list order, which is the upload order, with the name and size of the posted file and `crop` set to
   `null` for a file that was not cropped. Kept entries are not listed, and the value stays empty while no file is
-  cropped. Its name derives from the input name: `avatar` becomes `avatar_crop` and `Upload[avatar]` becomes
+  cropped. The value always describes the files the element posts at that moment: FilePond updates its posted list up to
+  16 ms after the entries change, so a submission right after a change, such as two reorders in one script, posts the
+  previous list, and the field lists that list with the current crop of each of its files, also of a file whose entry
+  was just removed. Its name derives from the input name: `avatar` becomes `avatar_crop` and `Upload[avatar]` becomes
   `Upload[avatar_crop]` (also for `multiple` inputs). Set `cropInputName` to choose another name, for example a model
   attribute: `Html::getInputName($model, 'avatarCrop')`. `EncodedFile::fromUploadedFiles()` pairs the objects with the
   uploads by position, because PHP may change client names, and throws `InvalidArgumentException` when their number, or

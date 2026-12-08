@@ -793,6 +793,100 @@ describe('yii2-filepond bundle', () => {
     assert.deepEqual(errors, []);
   });
 
+  test('posts the crops of the files a submission carries when the entries change twice in the same task', async () => {
+    // FilePond 5.0.6 debounces the form value of the element (16 ms, first call immediate), so a second reorder in the
+    // same task leaves the previous file order posted while the entries already hold the new order.
+    const image = await createImage('photo.png', 60, 40);
+    const files = ['1', '2', '3'].map((marker) => ({ ...withMarker(image, marker), name: `photo-${marker}.png` }));
+
+    await addFiles('upload-photos', files);
+    await waitForEntries('upload-photos', 3);
+    await waitForValid('upload-photos');
+    await waitForPostedFiles('gallery', 'Upload[photos][]', 3);
+
+    const cropped = (await entryNames('upload-photos')).indexOf('photo-2.png');
+
+    await openEditor('upload-photos', cropped);
+    await applyCrop();
+    await page.waitForFunction(() => document.getElementById('upload-photos-crop').value !== '');
+    await waitForValid('upload-photos');
+    await page.waitForTimeout(100);
+
+    const { next } = await capturePost('**/echo');
+
+    await page.evaluate(() => {
+      const element = document.getElementById('upload-photos');
+
+      element.sortEntries((left, right) => right.name.localeCompare(left.name));
+      element.sortEntries((left, right) => (left.name === 'photo-2.png' ? -1 : right.name === 'photo-2.png' ? 1 : 0));
+      document.getElementById('gallery').requestSubmit();
+    });
+
+    const echo = (await next()).json;
+    const byHash = Object.fromEntries(files.map((file) => [md5(file.buffer), file.name]));
+    const posted = echo.crops['Upload[photos]'].map(({ md5: hash, rect }) => [byHash[hash], rect !== null]);
+
+    assert.equal(posted.length, 3);
+    assert.deepEqual(
+      posted.filter(([, hasCrop]) => hasCrop).map(([name]) => name),
+      ['photo-2.png'],
+      'The crop stays with the file it was made for.',
+    );
+    assert.deepEqual(errors, []);
+  });
+
+  test('posts the crop of a removed file that is still posted when an equal-size file replaces it in the same task', async () => {
+    // FilePond still posts the removed file until its deferred call runs; the added file of the same size must not take
+    // the crop of the removed one, and the removed file keeps its own.
+    const image = await createImage('photo.png', 60, 40);
+    const [first, second, third] = ['1', '2', '3'].map((marker) => ({
+      ...withMarker(image, marker),
+      name: `photo-${marker}.png`,
+    }));
+    const firstCrop = { rect: { x: 1, y: 2, width: 30, height: 30 }, aspectRatio: 1 };
+    const thirdCrop = { rect: { x: 5, y: 6, width: 20, height: 20 }, aspectRatio: 1 };
+
+    await addFiles('upload-photos', [first, second]);
+    await waitForEntries('upload-photos', 2);
+    await waitForValid('upload-photos');
+    await waitForPostedFiles('gallery', 'Upload[photos][]', 2);
+    await page.evaluate((crop) => {
+      const element = document.getElementById('upload-photos');
+
+      element.updateEntry(element.currentEntries.find((entry) => entry.name === 'photo-1.png'), { state: { crop } });
+    }, firstCrop);
+    await page.waitForFunction(() => document.getElementById('upload-photos-crop').value !== '');
+    await page.waitForTimeout(100);
+
+    const { next } = await capturePost('**/echo');
+
+    await page.evaluate(([base64, crop]) => {
+      const element = document.getElementById('upload-photos');
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      const replacement = new File([bytes], 'photo-3.png', { type: 'image/png' });
+
+      element.sortEntries((left, right) => left.name.localeCompare(right.name));
+      element.removeEntries(element.currentEntries.find((entry) => entry.name === 'photo-1.png').id);
+      element.insertEntries([{ src: replacement }], 0);
+      element.updateEntry(element.currentEntries.find((entry) => entry.name === 'photo-3.png'), { state: { crop } });
+      document.getElementById('gallery').requestSubmit();
+    }, [third.buffer.toString('base64'), thirdCrop]);
+
+    const echo = (await next()).json;
+    const byHash = Object.fromEntries([first, second, third].map((file) => [md5(file.buffer), file.name]));
+    const crops = echo.crops['Upload[photos]'].map(({ md5: hash, rect }) => [byHash[hash], rect]);
+
+    assert.deepEqual(
+      crops,
+      [
+        ['photo-1.png', firstCrop.rect],
+        ['photo-2.png', null],
+      ],
+      'Each posted file carries its own crop.',
+    );
+    assert.deepEqual(errors, []);
+  });
+
   test('blocks a minFiles form while the list is empty and untouched', async () => {
     // FilePond's `FileInputSource` inserts the files of its empty input once after connection, so `ListCountValidator`
     // validates the untouched list.

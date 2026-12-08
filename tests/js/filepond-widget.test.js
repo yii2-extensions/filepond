@@ -18,17 +18,22 @@ import { locale as enGB } from 'filepond/locales/en-gb.js';
  * what the runtime relies on: on connection it moves the attributes of the slotted file input to the host and removes
  * the input, and like FilePond 5.0.5 it declares a `locale` setter without a getter. `connectedAttributes` records the
  * attributes the host had when it connected, before the input attributes were moved. Like FilePond it returns its form
- * owner from `form`, honoring the `form` attribute, and counts its `checkValidity()` calls in `validityChecks`. Every
- * other property the runtime sets is recorded as a plain property. Custom elements cannot be undefined, so each test
- * starts with the fake element inactive until the runtime calls `defineFilePond`, which then upgrades the elements on
- * the page.
+ * owner from `form`, honoring the `form` attribute, counts its `checkValidity()` calls in `validityChecks`, publishes
+ * entry tree events to the listeners of `on()` (`publish()` emits one) and, on every connection, sets its own
+ * `ValueCallbackStore` with a fresh `onChange` handler (`pond.store()` builds it, `ownStore` keeps it). Every other
+ * property the runtime sets is recorded as a plain property. Custom elements cannot be undefined, so each test starts
+ * with the fake element inactive until the runtime calls `defineFilePond`, which then upgrades the elements on the page.
  */
-const pond = vi.hoisted(() => ({ defined: false }));
+const pond = vi.hoisted(() => ({ defined: false, store: null }));
 
 vi.mock('cropperjs', () => ({ default: class {} }));
 
 vi.mock('filepond', async (importOriginal) => {
   class FakePond extends HTMLElement {
+    currentEntries = [];
+
+    listeners = [];
+
     localeCalls = [];
 
     validityChecks = 0;
@@ -37,10 +42,27 @@ vi.mock('filepond', async (importOriginal) => {
       this.validityChecks += 1;
     }
 
+    on(event, callback) {
+      const listener = { event, callback };
+
+      this.listeners.push(listener);
+
+      return () => {
+        this.listeners = this.listeners.filter((item) => item !== listener);
+      };
+    }
+
+    publish(event, value) {
+      this.listeners.filter((listener) => listener.event === event).forEach(({ callback }) => callback(value));
+    }
+
     connectedCallback() {
       if (!pond.defined) {
         return;
       }
+
+      this.ownStore = pond.store();
+      this.ValueCallbackStore = this.ownStore;
 
       const input = this.querySelector('input[type="file"]');
 
@@ -123,6 +145,7 @@ function configuredExtensions(element) {
 describe('filepond-widget', () => {
   beforeEach(() => {
     pond.defined = false;
+    pond.store = () => ({ onChange: vi.fn() });
     document.body.innerHTML = MARKUP;
   });
 
@@ -196,7 +219,7 @@ describe('filepond-widget', () => {
 
       expect(configuredExtensions(element), 'No extension is configured.').toEqual([]);
       expect(nodeExists(element.EntryListView.template, 'entry-store-state'), 'The store state stays.').toBe(true);
-      expect(element.ValueCallbackStore, 'Multipart keeps the default value mapping.').toBeUndefined();
+      expect(element.ValueCallbackStore, 'Multipart keeps FilePond\'s own value handler.').toBe(element.ownStore);
       expect(element.workersURL, 'FilePond keeps its blob workers.').toBeUndefined();
       expect(element.noAttribution, 'The attribution is shown.').toBe(false);
       expect(element.locale, 'The English locale is the default.').toBe(enGB);
@@ -252,14 +275,12 @@ describe('filepond-widget', () => {
 
     test('syncs the crop field in multipart mode', async () => {
       const { CropperTransform, runtime } = await load();
-      const field = document.getElementById('avatar-crop');
 
       const element = runtime.create('avatar', { cropper: { inputId: 'avatar-crop' } });
+      const { onChange } = element.ownStore;
 
-      expect(configuredExtensions(element)).toEqual([
-        [CropperTransform, {}],
-        [runtime.CropFieldSync, { element: field }],
-      ]);
+      expect(configuredExtensions(element), 'The crop field is no extension.').toEqual([[CropperTransform, {}]]);
+      expect(element.ValueCallbackStore.onChange, 'FilePond\'s handler is decorated.').not.toBe(onChange);
     });
 
     test('throws when the crop field does not exist', async () => {
@@ -317,7 +338,7 @@ describe('filepond-widget', () => {
       const element = runtime.create('gallery', { encoded: 'true' });
 
       expect(configuredExtensions(element)).toEqual([]);
-      expect(element.ValueCallbackStore).toBeUndefined();
+      expect(element.ValueCallbackStore).toBe(element.ownStore);
     });
 
     test.each([
@@ -832,6 +853,238 @@ describe('filepond-widget', () => {
     });
   });
 
+  describe('crop field', () => {
+    const CROP = { rect: { x: 1, y: 2, width: 3, height: 4 }, aspectRatio: 1 };
+
+    function images() {
+      return ['a.png', 'b.png', 'c.png'].map((name, index) => new File(['x'.repeat(index + 1)], name, { type: 'image/png' }));
+    }
+
+    function entry(file, state = {}) {
+      return { name: file.name, file, state };
+    }
+
+    function field() {
+      const { value } = document.getElementById('avatar-crop');
+
+      return value === '' ? '' : JSON.parse(value);
+    }
+
+    function item(file, crop = null) {
+      return { name: file.name, size: file.size, crop };
+    }
+
+    async function createGallery() {
+      const { runtime } = await load();
+      const element = runtime.create('gallery', { cropper: { inputId: 'avatar-crop' } });
+
+      return { element, own: element.ownStore.onChange, runtime };
+    }
+
+    test('passes the posted list to FilePond\'s handler and returns its result', async () => {
+      const { element, own } = await createGallery();
+      const [a, b] = images();
+      const list = [a, 'uploads/kept.png', b];
+
+      own.mockReturnValue('posted');
+
+      expect(element.ValueCallbackStore.onChange(list, 'extra'), 'The result is returned.').toBe('posted');
+      expect(own, 'FilePond\'s handler runs once.').toHaveBeenCalledExactlyOnceWith(list, 'extra');
+      expect(own.mock.calls[0][0], 'The list is passed itself.').toBe(list);
+      expect(list, 'The list is not changed.').toEqual([a, 'uploads/kept.png', b]);
+    });
+
+    test('lets an exception of FilePond\'s handler through', async () => {
+      const { element, own } = await createGallery();
+
+      own.mockImplementation(() => {
+        throw new Error('setFormValue failed');
+      });
+
+      expect(() => element.ValueCallbackStore.onChange([])).toThrow(new Error('setFormValue failed'));
+    });
+
+    test('lists the posted files with the crops of their entries', async () => {
+      const { element } = await createGallery();
+      const [a, b] = images();
+
+      element.publish('updateEntries', [entry(a, { crop: CROP }), entry(b)]);
+
+      expect(field(), 'Nothing is posted yet.').toBe('');
+
+      element.ValueCallbackStore.onChange([a, 'uploads/kept.png', b]);
+
+      expect(field(), 'Kept values are not listed.').toEqual([item(a, CROP), item(b)]);
+    });
+
+    test('keeps the posted order until FilePond posts the new one', async () => {
+      const { element } = await createGallery();
+      const [a, b, c] = images();
+
+      element.publish('updateEntries', [entry(a), entry(b, { crop: CROP }), entry(c)]);
+      element.ValueCallbackStore.onChange([a, b, c]);
+      element.publish('updateEntries', [entry(c), entry(b, { crop: CROP }), entry(a)]);
+
+      expect(field(), 'The field follows what is posted.').toEqual([item(a), item(b, CROP), item(c)]);
+
+      element.ValueCallbackStore.onChange([c, b, a]);
+
+      expect(field()).toEqual([item(c), item(b, CROP), item(a)]);
+    });
+
+    test('rewrites the field at once when a crop changes', async () => {
+      const { element } = await createGallery();
+      const [a, b] = images();
+
+      element.publish('updateEntries', [entry(a), entry(b)]);
+      element.ValueCallbackStore.onChange([a, b]);
+
+      expect(field(), 'Nothing is cropped.').toBe('');
+
+      element.publish('updateEntries', [entry(a), entry(b, { crop: CROP })]);
+
+      expect(field(), 'The crop applies without a new posted list.').toEqual([item(a), item(b, CROP)]);
+
+      element.publish('updateEntries', [entry(a), entry(b, { crop: null })]);
+
+      expect(field(), 'A reset crop empties the field.').toBe('');
+    });
+
+    test('keeps the crop of a removed file that is still posted', async () => {
+      const { element } = await createGallery();
+      const [a, b] = images();
+
+      element.publish('updateEntries', [entry(a, { crop: CROP }), entry(b)]);
+      element.ValueCallbackStore.onChange([a, b]);
+      element.publish('updateEntries', [entry(b)]);
+
+      expect(field()).toEqual([item(a, CROP), item(b)]);
+    });
+
+    test('ignores entries without a file', async () => {
+      const { element } = await createGallery();
+      const [a] = images();
+
+      element.publish('updateEntries', [{ name: 'kept.png', state: { value: 'uploads/kept.png' } }, entry(a, { crop: CROP })]);
+      element.ValueCallbackStore.onChange(['uploads/kept.png', a]);
+
+      expect(field()).toEqual([item(a, CROP)]);
+    });
+
+    test('decorates FilePond\'s new handler on connection, starting from the current entries', async () => {
+      const { element, own } = await createGallery();
+      const [a, b, c] = images();
+      const restored = vi.fn();
+
+      element.currentEntries = [
+        entry(a, { crop: CROP }),
+        { name: 'kept.png', file: b, state: { crop: CROP, value: 'uploads/kept.png' } },
+        { name: 'seeded.png', state: { value: 'uploads/seeded.png' } },
+        entry(c),
+      ];
+      element.ValueCallbackStore = { onChange: restored };
+      element.dispatchEvent(new CustomEvent('connected'));
+
+      expect(field(), 'The files of the entries that post them are listed at once.').toEqual([item(a, CROP), item(c)]);
+
+      element.ValueCallbackStore.onChange([c]);
+
+      expect(restored, 'The new handler is decorated.').toHaveBeenCalledExactlyOnceWith([c]);
+      expect(own, 'The previous handler is left.').not.toHaveBeenCalled();
+      expect(field()).toEqual('');
+    });
+
+    test('never decorates a decorated handler', async () => {
+      const { element, own } = await createGallery();
+      const [a] = images();
+      const writes = [];
+
+      Object.defineProperty(document.getElementById('avatar-crop'), 'value', {
+        configurable: true,
+        get: () => writes.at(-1) ?? '',
+        set: (value) => writes.push(value),
+      });
+      element.dispatchEvent(new CustomEvent('connected'));
+      element.dispatchEvent(new CustomEvent('connected'));
+      writes.length = 0;
+      element.ValueCallbackStore.onChange([a]);
+
+      expect(own, 'FilePond\'s handler runs once.').toHaveBeenCalledOnce();
+      expect(writes, 'One decoration writes the field once.').toEqual(['']);
+    });
+
+    test('stops writing on destroy and leaves FilePond\'s handler to post', async () => {
+      const { element, own, runtime } = await createGallery();
+      const [a] = images();
+      const decorated = element.ValueCallbackStore.onChange;
+      const restored = vi.fn();
+
+      element.publish('updateEntries', [entry(a, { crop: CROP })]);
+      runtime.destroy('gallery');
+      element.publish('updateEntries', [entry(a, { crop: { ...CROP, aspectRatio: 2 } })]);
+      decorated([a]);
+
+      expect(own, 'Posting goes on.').toHaveBeenCalledExactlyOnceWith([a]);
+      expect(field(), 'The field is no longer written.').toBe('');
+
+      element.ValueCallbackStore = { onChange: restored };
+      element.dispatchEvent(new CustomEvent('connected'));
+
+      expect(element.ValueCallbackStore.onChange, 'A connection no longer decorates.').toBe(restored);
+    });
+
+    test.each([
+      ['without a store', () => undefined],
+      ['without a handler', () => ({})],
+      ['with a handler that is not a function', () => ({ onChange: 'post' })],
+    ])('throws when FilePond exposes a store %s', async (_label, store) => {
+      const { runtime } = await load();
+
+      pond.store = store;
+
+      expect(() => runtime.create('gallery', { cropper: { inputId: 'avatar-crop' } })).toThrow(
+        new Error('FilePond exposes no ValueCallbackStore.onChange handler, so the crop field cannot follow the posted files.'),
+      );
+    });
+
+    test('leaves encoded mode alone', async () => {
+      const { runtime } = await load();
+      const [a] = images();
+
+      const element = runtime.create('gallery', { cropper: { inputId: 'avatar-crop' }, encoded: true });
+
+      element.publish('updateEntries', [entry(a, { crop: CROP })]);
+      element.ValueCallbackStore.onChange([a]);
+
+      expect(element.ValueCallbackStore.entryToValue, 'The encoded store is not decorated.').toBe(runtime.toEncodedValue);
+      expect(field(), 'The crop travels in the payload.').toBe('');
+    });
+
+    test('decorates nothing without a crop field', async () => {
+      const { runtime } = await load();
+
+      const element = runtime.create('gallery', { cropper: { inputId: null } });
+
+      expect(element.ValueCallbackStore).toBe(element.ownStore);
+    });
+
+    test.each([
+      ['no cropper', {}],
+      ['a missing id', { cropper: {} }],
+      ['an empty id', { cropper: { inputId: '' } }],
+    ])('finds no crop field with %s', async (_label, config) => {
+      const { runtime } = await load();
+
+      expect(runtime.findCropField(config)).toBeNull();
+    });
+
+    test('finds the crop field by id', async () => {
+      const { runtime } = await load();
+
+      expect(runtime.findCropField({ cropper: { inputId: 'avatar-crop' } })).toBe(document.getElementById('avatar-crop'));
+    });
+  });
+
   describe('toEncodedValue', () => {
     const file = new File(['a'], 'a.png', { type: 'image/png' });
 
@@ -1129,7 +1382,7 @@ describe('filepond-widget', () => {
       element.setAttribute('name', 'User[other][]');
       await mutations();
 
-      expect(element.ValueCallbackStore).toBeUndefined();
+      expect(element.ValueCallbackStore).toBe(element.ownStore);
       expect(document.querySelectorAll('input[type="hidden"]')).toHaveLength(1);
     });
   });

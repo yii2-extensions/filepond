@@ -17575,17 +17575,48 @@
   function postsFile(entry) {
     return !Object.hasOwn(entry.state, "value") && holdsFile(entry);
   }
-  var CropFieldSync = z8({
-    name: "CropFieldSync",
-    type: "view",
-    props: {},
-    factory: ({ props }, { on: on3 }) => ({
-      destroy: on3("updateEntries", (entries) => {
-        const files = entries.filter(postsFile).map(({ file, state }) => ({ name: file.name, size: file.size, crop: state.crop ?? null }));
-        props.element.value = files.some(({ crop }) => crop !== null) ? JSON.stringify(files) : "";
-      })
-    })
-  });
+  var decoratedHandlers = /* @__PURE__ */ new WeakMap();
+  function syncCropField(element, field) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const crops = /* @__PURE__ */ new WeakMap();
+    let posted;
+    function remember(entries) {
+      entries.filter(holdsFile).forEach(({ file, state }) => crops.set(file, state.crop));
+    }
+    function write() {
+      const files = posted.map((file) => ({ name: file.name, size: file.size, crop: crops.get(file) ?? null }));
+      field.value = files.some(({ crop }) => crop !== null) ? JSON.stringify(files) : "";
+    }
+    function decorate() {
+      const { onChange } = element.ValueCallbackStore ?? {};
+      if (typeof onChange !== "function") {
+        throw new Error(
+          "FilePond exposes no ValueCallbackStore.onChange handler, so the crop field cannot follow the posted files."
+        );
+      }
+      const original = decoratedHandlers.get(onChange) ?? onChange;
+      const decorated = (list, ...rest) => {
+        if (!signal.aborted) {
+          posted = list.filter((value) => value instanceof File);
+          write();
+        }
+        return original(list, ...rest);
+      };
+      remember(element.currentEntries);
+      posted = element.currentEntries.filter(postsFile).map(({ file }) => file);
+      write();
+      decoratedHandlers.set(decorated, original);
+      element.ValueCallbackStore = { onChange: decorated };
+    }
+    signal.addEventListener("abort", element.on("updateEntries", (entries) => {
+      remember(entries);
+      write();
+    }));
+    element.addEventListener("connected", decorate, { signal });
+    decorate();
+    return controller;
+  }
   var DisabledStateSync = z8({
     name: "DisabledStateSync",
     type: "view",
@@ -17732,18 +17763,22 @@
     if (cropper) {
       const { inputId, ...options } = cropper;
       list.push([CropperTransform, options]);
-      if (inputId) {
-        const element = document.getElementById(inputId);
-        if (element === null) {
-          throw new Error(`FilePond crop input "${inputId}" was not found.`);
-        }
-        list.push([CropFieldSync, { element }]);
-      }
     }
     if (encoded === true) {
       list.push([y13, { shouldStore: () => true }]);
     }
     return list;
+  }
+  function findCropField(config) {
+    const inputId = config.cropper?.inputId;
+    if (!inputId) {
+      return null;
+    }
+    const field = document.getElementById(inputId);
+    if (field === null) {
+      throw new Error(`FilePond crop input "${inputId}" was not found.`);
+    }
+    return field;
   }
   function toFileList(entries) {
     const transfer = new DataTransfer();
@@ -17834,7 +17869,7 @@
     }
     return controller;
   }
-  function configure(element, config, extensions) {
+  function configure(element, config, extensions, cropField) {
     const encoded = config.encoded === true;
     const controllers = [];
     const list = [...extensions, ...createReplacingExtensions(element)];
@@ -17845,6 +17880,9 @@
     }
     element.extensions = list;
     element.EntryListView = { template: createTemplate2(encoded) };
+    if (cropField !== null && !encoded) {
+      controllers.push(syncCropField(element, cropField));
+    }
     if (config.workersUrl) {
       element.workersURL = config.workersUrl.replace(/\/+$/, "");
     }
@@ -17872,10 +17910,11 @@
   }
   function create(id, config = {}) {
     const extensions = createExtensions(config);
+    const cropField = findCropField(config);
     destroy(id);
     const { element, input } = mount(id);
     define();
-    instances.set(id, { element, input, controllers: configure(element, config, extensions) });
+    instances.set(id, { element, input, controllers: configure(element, config, extensions, cropField) });
     return element;
   }
   window.yii2FilePond = { create, destroy, get };

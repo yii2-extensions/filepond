@@ -115,27 +115,84 @@ function postsFile(entry) {
 }
 
 /**
- * View extension that mirrors the crops into a companion field as JSON `[{ name, size, crop }]`, with one item per
- * file the multipart submission posts, in list order, which is the order in which the server receives the uploads;
- * `name` and `size` are those of the posted file and `crop` is `null` for an uncropped file. Seeded entries, which post
- * a stored value instead of a file, are left out. The server pairs the items with the uploads by position, because PHP
- * normalizes the client names of uploads. The field is empty when nothing is cropped. Prop: `element`, the companion
- * field.
+ * FilePond's own multipart `ValueCallbackStore.onChange` handlers, keyed by the handler that decorates them, so a
+ * decorated handler is never decorated again.
  */
-export const CropFieldSync = createExtension({
-  name: 'CropFieldSync',
-  type: 'view',
-  props: {},
-  factory: ({ props }, { on }) => ({
-    destroy: on('updateEntries', (entries) => {
-      const files = entries
-        .filter(postsFile)
-        .map(({ file, state }) => ({ name: file.name, size: file.size, crop: state.crop ?? null }));
+const decoratedHandlers = new WeakMap();
 
-      props.element.value = files.some(({ crop }) => crop !== null) ? JSON.stringify(files) : '';
-    }),
-  }),
-});
+/**
+ * Writes the crop companion field of a multipart element from the files the element posts.
+ *
+ * FilePond 5.0.6 sets the form value of the element in `ValueCallbackStore.onChange`, which its `updateEntries` handler
+ * calls through a debounce: a change within 16 ms of the previous call, such as the second of two reorders in one task,
+ * runs in a later task, and until then the element still posts the previous list. Writing the field from the entries
+ * would pair a submission in that window with crops of another order. The field is therefore written from the list
+ * FilePond posts, recorded by decorating FilePond's own handler, which still receives the unchanged list, sets the form
+ * value and returns or throws as before.
+ *
+ * The value is JSON `[{ name, size, crop }]`: one item per posted `File`, in posted order, which is the order of the
+ * uploads, with the name and size of the file and the last crop of the entry holding it, also when that entry was
+ * removed while the file is still posted, or `null`. It is empty when no posted file is cropped. A crop change rewrites
+ * the field at once, because FilePond calls no handler while the posted list is unchanged. FilePond sets its own handler
+ * again on every connection, so the decoration follows each `connected` event and, like the first one, starts from the
+ * files of the current entries, which FilePond has just posted.
+ *
+ * @param {HTMLElement} element FilePond element in multipart mode.
+ * @param {HTMLInputElement} field Crop companion field.
+ * @returns {AbortController} Controller that stops writing the field.
+ * @throws {Error} When the element exposes no `ValueCallbackStore.onChange` handler to decorate.
+ */
+export function syncCropField(element, field) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const crops = new WeakMap();
+  let posted;
+
+  function remember(entries) {
+    entries.filter(holdsFile).forEach(({ file, state }) => crops.set(file, state.crop));
+  }
+
+  function write() {
+    const files = posted.map((file) => ({ name: file.name, size: file.size, crop: crops.get(file) ?? null }));
+
+    field.value = files.some(({ crop }) => crop !== null) ? JSON.stringify(files) : '';
+  }
+
+  function decorate() {
+    const { onChange } = element.ValueCallbackStore ?? {};
+
+    if (typeof onChange !== 'function') {
+      throw new Error(
+        'FilePond exposes no ValueCallbackStore.onChange handler, so the crop field cannot follow the posted files.',
+      );
+    }
+
+    const original = decoratedHandlers.get(onChange) ?? onChange;
+    const decorated = (list, ...rest) => {
+      if (!signal.aborted) {
+        posted = list.filter((value) => value instanceof File);
+        write();
+      }
+
+      return original(list, ...rest);
+    };
+
+    remember(element.currentEntries);
+    posted = element.currentEntries.filter(postsFile).map(({ file }) => file);
+    write();
+    decoratedHandlers.set(decorated, original);
+    element.ValueCallbackStore = { onChange: decorated };
+  }
+
+  signal.addEventListener('abort', element.on('updateEntries', (entries) => {
+    remember(entries);
+    write();
+  }));
+  element.addEventListener('connected', decorate, { signal });
+  decorate();
+
+  return controller;
+}
 
 /**
  * View extension that reports the disabled state of the element when it changes. FilePond propagates the state from
@@ -384,11 +441,11 @@ export function createReplacingExtensions(element) {
 
 /**
  * Resolves the extension list of an element: the configured registry extensions in configuration order, then the
- * cropper (after every configured transform, so it edits the transformed file), the crop field and the encoded store.
+ * cropper (after every configured transform, so it edits the transformed file) and the encoded store.
  *
  * @param {Object} config Widget configuration.
  * @returns {Array} Extension tuples for the `extensions` property.
- * @throws {Error} When an extension is not in the registry or the crop field does not exist.
+ * @throws {Error} When an extension is not in the registry.
  */
 export function createExtensions(config) {
   const { cropper, encoded, extensions } = config;
@@ -401,19 +458,10 @@ export function createExtensions(config) {
   });
 
   if (cropper) {
+    // `inputId` names the crop field, see `findCropField()`; it is not a `CropperTransform` prop.
     const { inputId, ...options } = cropper;
 
     list.push([CropperTransform, options]);
-
-    if (inputId) {
-      const element = document.getElementById(inputId);
-
-      if (element === null) {
-        throw new Error(`FilePond crop input "${inputId}" was not found.`);
-      }
-
-      list.push([CropFieldSync, { element }]);
-    }
   }
 
   if (encoded === true) {
@@ -421,6 +469,29 @@ export function createExtensions(config) {
   }
 
   return list;
+}
+
+/**
+ * Returns the crop companion field named by `config.cropper.inputId`, or `null` when the configuration names none.
+ *
+ * @param {Object} config Widget configuration.
+ * @returns {HTMLInputElement|null} Crop companion field.
+ * @throws {Error} When the named field does not exist.
+ */
+export function findCropField(config) {
+  const inputId = config.cropper?.inputId;
+
+  if (!inputId) {
+    return null;
+  }
+
+  const field = document.getElementById(inputId);
+
+  if (field === null) {
+    throw new Error(`FilePond crop input "${inputId}" was not found.`);
+  }
+
+  return field;
 }
 
 /**
@@ -589,7 +660,7 @@ export function restoreOnReset(element, entries) {
   return controller;
 }
 
-function configure(element, config, extensions) {
+function configure(element, config, extensions, cropField) {
   const encoded = config.encoded === true;
   const controllers = [];
   const list = [...extensions, ...createReplacingExtensions(element)];
@@ -603,6 +674,11 @@ function configure(element, config, extensions) {
 
   element.extensions = list;
   element.EntryListView = { template: createTemplate(encoded) };
+
+  // Encoded payloads carry their crop in `metadata`; the crop field belongs to multipart mode.
+  if (cropField !== null && !encoded) {
+    controllers.push(syncCropField(element, cropField));
+  }
 
   if (config.workersUrl) {
     element.workersURL = config.workersUrl.replace(/\/+$/, '');
@@ -662,7 +738,8 @@ export function destroy(id) {
  * The input may be wrapped in `<file-pond>` by the server or bare, in which case it is wrapped in an element with the
  * class `filepond`, or with the attributes its previous element had when it was destroyed. Configuration keys:
  * `extensions` (`{ name: options }` from the registry), `cropper` (`CropperTransform` props plus `inputId` of the crop
- * field), `encoded`, `entries`, `locale`, `noAttribution` and `workersUrl`.
+ * field, which multipart mode writes, see {@link syncCropField}), `encoded`, `entries`, `locale`, `noAttribution` and
+ * `workersUrl`.
  *
  * @param {string} id Input id.
  * @param {Object} [config] Widget configuration.
@@ -671,13 +748,14 @@ export function destroy(id) {
  */
 export function create(id, config = {}) {
   const extensions = createExtensions(config);
+  const cropField = findCropField(config);
 
   destroy(id);
 
   const { element, input } = mount(id);
 
   define();
-  instances.set(id, { element, input, controllers: configure(element, config, extensions) });
+  instances.set(id, { element, input, controllers: configure(element, config, extensions, cropField) });
 
   return element;
 }
