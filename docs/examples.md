@@ -199,6 +199,33 @@ yii2FilePond.destroy("avatarform-avatar");
 
 `destroy()` restores the original file input; `yii2FilePond.create(id, config)` configures a new instance.
 
+## Using the bundle without the widget
+
+A view that builds its file inputs in the browser, for example rows added to a dynamic form, needs the bundle but no
+rendered widget. Register `FilePondAsset` in the view and call the runtime on each input:
+
+```php
+use yii2\extensions\filepond\asset\FilePondAsset;
+
+FilePondAsset::register($this);
+```
+
+```js
+const input = document.createElement("input");
+
+input.type = "file";
+input.id = "attachment-3";
+input.name = "attachments[]";
+document.querySelector("#attachments").append(input);
+
+yii2FilePond.create("attachment-3", { extensions: { FileSizeValidator: { maxSize: "5MB" } } });
+```
+
+`create()` wraps a bare file input in a `<file-pond class="filepond">` element. Its configuration is the object the
+widget renders: `extensions`, `cropper`, `pdfPreview`, `encoded`, `entries`, `locale`, `noAttribution` and `workersUrl`.
+The widget fills `locale` and the editor labels from the application language; a direct call gets the English defaults
+unless it passes them. Copy the configuration from a rendered widget when the inputs must match one.
+
 ## Multipart upload with crop
 
 In a controller, the uploads come from `UploadedFile::getInstances()` and the crop field from the request. This snippet

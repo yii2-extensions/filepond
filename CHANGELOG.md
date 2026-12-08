@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix: pair multipart crops by position, keep crop ratios, replace single-file entries, harden the FilePond 5 runtime and ship bundled MIT licenses.
 - feat: add `pdfPreview` and `pdfPreviewHeight` to show PDF entries in the browser's built-in viewer, replacing FilePond 4 `allowPdfPreview`.
 - feat: add rotate and flip buttons to the crop editor, applied by `ImageCropper` before the crop; turn them off with `cropRotateFlip`.
+- docs: document using the bundle without the widget through `FilePondAsset::register()` and `yii2FilePond.create()`.
 
 ## 0.2.2 December 3, 2026
 
