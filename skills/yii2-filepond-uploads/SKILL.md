@@ -163,7 +163,10 @@ only when overriding the bundle (`minified`), resolving or loading the bundled l
 `load()`), or matching an error message. The JavaScript runtime is `window.yii2FilePond` with `create(id, config)`,
 `get(id)` returning the `<file-pond>` element, and `destroy(id)`. For file inputs built in the browser, such as dynamic
 form rows, register the bundle with `FilePondAsset::register($view)` and call `create()` with the configuration a
-rendered widget emits; a direct call gets English labels unless it passes them.
+rendered widget emits; a direct call gets English labels unless it passes them. In multipart crop mode that
+configuration names the widget's own hidden crop input in `cropper.inputId`: give each added row its own hidden input,
+named like the row's file input with the `_crop` suffix, and set its id as that row's `cropper.inputId`, or the rows
+share one crop field; `create()` throws when the named input does not exist.
 
 ## Verify the requested behavior
 

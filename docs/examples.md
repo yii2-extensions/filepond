@@ -248,6 +248,11 @@ widget renders: `extensions`, `cropper`, `pdfPreview`, `encoded`, `entries`, `lo
 direct call gets the English defaults unless it passes them. Pasting is on unless `paste` is `false`, as in the widget.
 Copy the configuration from a rendered widget when the inputs must match one.
 
+In multipart mode with `crop`, the rendered configuration names the widget's own hidden crop input in `cropper.inputId`.
+Add a hidden input for each new row, named like the row's file input with the `_crop` suffix, and set its id as that
+row's `cropper.inputId`; rows that keep the copied id write their crops into the same field, and `create()` throws when
+the named input does not exist. Encoded mode has no crop field (`inputId` is `null`).
+
 ## Multipart upload with crop
 
 In a controller, the uploads come from `UploadedFile::getInstances()` and the crop field from the request. This snippet
