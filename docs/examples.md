@@ -223,23 +223,31 @@ yii2FilePond.destroy("avatarform-avatar");
 ## Using the bundle without the widget
 
 A view that builds its file inputs in the browser, for example rows added to a dynamic form, needs the bundle but no
-rendered widget. Register `FilePondAsset` in the view and call the runtime on each input:
+rendered widget. Register `FilePondAsset` in the view and call the runtime after adding each input. This demo adds one
+row with a 5 MB limit:
 
 ```php
+use yii\helpers\Html;
+use yii\web\View;
 use yii2\extensions\filepond\asset\FilePondAsset;
 
 FilePondAsset::register($this);
-```
 
-```js
-const input = document.createElement("input");
+echo Html::tag('div', '', ['id' => 'attachments']);
 
-input.type = "file";
-input.id = "attachment-3";
-input.name = "attachments[]";
-document.querySelector("#attachments").append(input);
+$this->registerJs(
+    <<<'JS'
+    const input = document.createElement("input");
 
-yii2FilePond.create("attachment-3", { extensions: { FileSizeValidator: { maxSize: "5MB" } } });
+    input.type = "file";
+    input.id = "attachment-3";
+    input.name = "attachments[]";
+    document.querySelector("#attachments").append(input);
+
+    yii2FilePond.create(input.id, { extensions: { FileSizeValidator: { maxSize: "5MB" } } });
+    JS,
+    View::POS_END,
+);
 ```
 
 `create()` wraps a bare file input in a `<file-pond class="filepond">` element. Its configuration is the object the
@@ -261,6 +269,7 @@ builds both by hand, so it runs without a browser:
 ```php
 use yii\base\Model;
 use yii\web\UploadedFile;
+use yii2\extensions\filepond\file\{EncodedFile, FileSaver, ImageCropper};
 
 final class PhotoUploadForm extends Model
 {
@@ -308,10 +317,6 @@ $model = new PhotoUploadForm(
         ),
     ],
 );
-```
-
-```php
-use yii2\extensions\filepond\file\{EncodedFile, FileSaver, ImageCropper};
 
 // Limits for this 400x300 demo image; applications need their own measured processing budget.
 $cropper = new ImageCropper(maxPixels: 1_048_576, maxDimension: 2048, maxInputBytes: 2_000_000, quality: 85);
