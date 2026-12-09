@@ -367,8 +367,8 @@ application action.
 
 ## Multiple files
 
-Set `multiple` and `maxFiles` on the widget. The input name receives a `[]` suffix and the crop field holds one entry
-per cropped file:
+Set `multiple` and `maxFiles` on the widget. The input name receives a `[]` suffix and the crop field lists every posted
+file, with `crop` set to `null` for a file that was not cropped:
 
 - Multipart: raise the `file` or `image` rule's `maxFiles`, read `UploadedFile::getInstances($model, 'photos')`, and
   pass the validated list with the crop field to `EncodedFile::fromUploadedFiles()`.

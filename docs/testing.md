@@ -20,7 +20,7 @@ Tool references:
 - [Markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2) for Markdown linting.
 - [PHPStan](https://phpstan.org/) for static analysis.
 - [PHPUnit](https://phpunit.de/) for unit tests.
-- [Playwright](https://playwright.dev/) for the local browser smoke test.
+- [Playwright](https://playwright.dev/) for the browser smoke test in Chromium and Firefox.
 - [Prettier](https://prettier.io/) for Markdown and YAML formatting checks.
 - [Rector](https://github.com/rectorphp/rector) for automated refactoring.
 - [StrykerJS](https://stryker-mutator.io/) for JavaScript mutation testing.
@@ -83,8 +83,8 @@ Thresholds, thread count and memory options live in `infection.json5`. CI enforc
 ## Repository quality checks
 
 CI runs actionlint, codespell, EditorConfig Checker, markdownlint-cli2, Prettier and yamllint through the shared quality
-workflow. It uses the shared configuration with FilePond-specific spelling exceptions and EditorConfig Checker
-exclusions for generated assets and the npm lockfile. The repository's formatting rules remain in `.editorconfig`.
+workflow. It uses the shared configuration, and codespell also skips the generated bundle and locale files. The
+repository's formatting rules remain in `.editorconfig`, which relaxes them for the generated bundle.
 
 To lint workflows locally, make actionlint and ShellCheck available on `PATH`:
 
@@ -187,29 +187,39 @@ npm run build
 
 ## Browser smoke test (Playwright)
 
-`tests/browser` drives the built minified bundle in headless Chromium: it serves a fixture page with `php -S`, adds
-files through the file input, the browse button and dropping, edits a crop, and submits the form in multipart and
-encoded mode. Pasting is checked with `ClipboardEvent`s dispatched at the focused element, so that only the focused
-widget takes the files and a paste in a text field or an editable element is not cancelled, and with Ctrl+V from the
-clipboard, whose image the router crops and saves with `ImageCropper` and `FileSaver`; the tests count the `paste`
-listeners through `destroy()`, `create()`, moves and removal, and check that the crop editor returns the focus to the
-edit button after apply, cancel and Escape. Crops that rotate and flip an image with four colored quarters, including a
-JPEG with an EXIF orientation and a file re-encoded by `imageTransform`, are checked on the image `ImageCropper` saves:
-its size and the color of each quarter. It also renders a Yii `ActiveForm` with an encoded widget and AJAX validation,
-using jQuery from the `jquery` development dependency and Yii's `yii.activeForm.js` from the installed Yii; set
-`YII_ASSETS` to another directory with `yii.js`, `yii.activeForm.js` and `yii.validation.js`, such as a Yii 2.0
-`vendor/yiisoft/yii2/assets`, to test those files. A page rendered by the widget is also submitted with JavaScript
-disabled. Another page renders `pdfPreview` widgets in multipart and encoded mode: the tests add generated PDF files,
-check that Chromium's viewer shows them and the seeded document, that removal, replacement, reset, `destroy()` and
-removal from the page revoke the object URLs, the tab order, and the plain entry without an inline viewer and under a
-policy that refuses `blob:` frames. Responses are read through Playwright routes, so a navigation after a submission
-cannot discard them. Run it locally after `npm run build`; CI does not run it.
+`tests/browser` drives the built minified bundle in headless Chromium or Firefox: it serves a fixture page with
+`php -S`, adds files through the file input, the browse button and dropping, edits a crop, and submits the form in
+multipart and encoded mode. Pasting is checked with `ClipboardEvent`s dispatched at the focused element, so that only
+the focused widget takes the files and a paste in a text field or an editable element is not cancelled, and with Ctrl+V
+from the clipboard, whose image the router crops and saves with `ImageCropper` and `FileSaver`; the tests count the
+`paste` listeners through `destroy()`, `create()`, moves and removal, and check that the crop editor returns the focus
+to the edit button after apply, cancel and Escape. Crops that rotate and flip an image with four colored quarters,
+including a JPEG with an EXIF orientation and a file re-encoded by `imageTransform`, are checked on the image
+`ImageCropper` saves: its size and the color of each quarter. It also renders a Yii `ActiveForm` with an encoded widget
+and AJAX validation, using jQuery from the `jquery` development dependency and Yii's `yii.activeForm.js` from the
+installed Yii; set `YII_ASSETS` to another directory with `yii.js`, `yii.activeForm.js` and `yii.validation.js`, such as
+a Yii 2.0 `vendor/yiisoft/yii2/assets`, to test those files. A page rendered by the widget is also submitted with
+JavaScript disabled. Another page renders `pdfPreview` widgets in multipart and encoded mode: the tests add generated
+PDF files, check that the browser's viewer shows them and the seeded document, that removal, replacement, reset,
+`destroy()` and removal from the page revoke the object URLs, the tab order, and the plain entry without an inline
+viewer and under a policy that refuses `blob:` frames. Responses are read through Playwright routes, so a navigation
+after a submission cannot discard them. Run it locally after `npm run build`. The `assets` workflow also runs it against
+the committed bundle, in separate Chromium and Firefox jobs with PHP 8.3.
 
 ```bash
 npm run test:browser
 ```
 
-The test needs PHP on `PATH` and a Chromium binary: `CHROMIUM_PATH`, the Playwright browser when installed
-(`npx playwright install chromium`), or `/usr/bin/chromium`.
+The test needs PHP on `PATH` with the `gd` and `exif` extensions, the Composer dependencies, and a Chromium binary:
+`CHROMIUM_PATH`, the full Playwright browser when installed (`npx playwright install chromium`; the headless shell that
+`--only-shell` installs has no PDF viewer), or `/usr/bin/chromium`.
+
+Set `BROWSER_ENGINE=firefox` to run the same tests in Playwright's Firefox (`npx playwright install firefox`). The suite
+turns on Firefox's PDF viewer, which Playwright's build turns off, and lets the page write the clipboard through the
+`dom.events.testing.asyncClipboard` preference, because Playwright grants clipboard permissions only in Chromium.
+
+```bash
+BROWSER_ENGINE=firefox npm run test:browser
+```
 
 [Back to documentation](../README.md#documentation)

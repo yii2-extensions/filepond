@@ -30,9 +30,9 @@
     <em>Cropper.js image editing, previews, client and server validation, no jQuery</em>
 </p>
 
-File uploads built on FilePond 5, with image previews, a Cropper.js crop editor, and server-side validation, cropping,
-and storage helpers. The widget ships one prebuilt script and stylesheet, needs no jQuery, npm, or Foxy, and posts
-regular multipart uploads by default.
+File uploads built on FilePond 5, with image and PDF previews, pasting from the clipboard, a Cropper.js crop editor with
+rotation and flips, and server-side validation, cropping, and storage helpers. The widget ships one prebuilt script and
+stylesheet, needs no jQuery, npm, or Foxy, and posts regular multipart uploads by default.
 
 ![FilePond widget with the Cropper.js editor](docs/images/filepond.png)
 
@@ -56,14 +56,14 @@ composer require yii2-extensions/filepond:^0.3
 
 The package publishes its own prebuilt FilePond 5 bundle, so no Node.js, npm, Foxy, or `@npm` alias is needed. See
 [installation](https://github.com/yii2-extensions/filepond/blob/main/docs/installation.md) for the bootstrap,
-translations, browser support, and Content Security Policy. When upgrading from 0.3 or earlier, read the
+translations, browser support, and Content Security Policy. When upgrading from 0.2 or earlier, read the
 [upgrade guide](https://github.com/yii2-extensions/filepond/blob/main/UPGRADE.md).
 
 ### Usage
 
 A profile page: the signed-in user uploads an avatar, crops it to a square in the browser, and can keep the current one
-on later edits. The browser only records the crop rectangle; the server validates the original bytes, crops and stores
-the result.
+on later edits. The browser only records the crop rectangle and any rotation or flips; the server validates the original
+bytes, crops and stores the result.
 
 ```php
 use yii\base\Model;
@@ -122,7 +122,7 @@ use yii2\extensions\filepond\FilePond;
                 'image/webp',
             ],
             'maxFileSize' => '2MB',
-            // The edit button of the preview opens Cropper.js; only the rectangle is posted, in avatarCrop.
+            // The edit button of the preview opens Cropper.js; only the crop state is posted, in avatarCrop.
             'crop' => true,
             'cropAspectRatio' => '1:1',
             'cropper' => ['aspectRatios' => ['1:1']],
@@ -158,7 +158,7 @@ if ($model->load(Yii::$app->request->post())) {
     $model->avatar = UploadedFile::getInstance($model, 'avatar');
 
     if ($model->validate() && $model->avatar instanceof UploadedFile) {
-        // Attaches the crop rectangle the crop field lists for the upload, paired by position.
+        // Attaches the crop state the crop field lists for the upload, paired by position.
         $file = EncodedFile::fromUploadedFiles([$model->avatar], $model->avatarCrop)[0];
 
         // Returns the file unchanged when the user did not crop it; the limits reject oversized sources.
@@ -172,10 +172,10 @@ if ($model->load(Yii::$app->request->post())) {
 }
 ```
 
-`EncodedFile::fromUploadedFiles()` throws `InvalidArgumentException` for a malformed crop field, and `ImageCropper` and
-`FileSaver` throw `RuntimeException` when an image cannot be read, cropped or written; the
-[upload workflow](https://github.com/yii2-extensions/filepond/blob/main/docs/uploads.md) shows the complete controller,
-with access control and error handling. Set `encoded` to post each file as a JSON payload validated by
+`EncodedFile::fromUploadedFiles()` throws `InvalidArgumentException` for a malformed crop field or one that does not
+match the uploads, and `ImageCropper` and `FileSaver` throw `RuntimeException` when an image cannot be read, cropped or
+written; the [upload workflow](https://github.com/yii2-extensions/filepond/blob/main/docs/uploads.md) shows the complete
+controller, with access control and error handling. Set `encoded` to post each file as a JSON payload validated by
 `EncodedFileValidator` instead; the
 [Usage Examples](https://github.com/yii2-extensions/filepond/blob/main/docs/examples.md) cover it, multiple files and
 image transforms.

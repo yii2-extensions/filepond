@@ -12,8 +12,9 @@ use function dirname;
 /**
  * Registers the `yii.filepond` message source when the application does not configure it.
  *
- * Composer runs this class automatically through the `extra.bootstrap` entry of the package, so the widget labels are
- * translated without additional configuration.
+ * The application runs this class at startup through the `extra.bootstrap` entry of the package, which
+ * `yiisoft/yii2-composer` records in `@vendor/yiisoft/extensions.php`, so the widget labels are translated without
+ * additional configuration.
  */
 final class Bootstrap implements BootstrapInterface
 {

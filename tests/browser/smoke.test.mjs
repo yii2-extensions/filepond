@@ -1,5 +1,6 @@
 /**
- * Browser smoke test of the built bundle (`src/asset/dist/yii2-filepond.min.js`) in headless Chromium.
+ * Browser smoke test of the built bundle (`src/asset/dist/yii2-filepond.min.js`) in headless Chromium, or in headless
+ * Firefox with `BROWSER_ENGINE=firefox`.
  *
  * Serves `tests/browser/fixture.html` (the markup the widget renders) with `php -S`, whose router serves the bundled
  * PHP locales as JSON under `/locale/<code>` and echoes submitted forms as JSON, together with the result of
@@ -12,8 +13,10 @@
  * as the browser dispatches them, and, where the browser's own handling matters, Ctrl+V with the clipboard written
  * through the Clipboard API. Responses to form submissions are read through Playwright routes before the page receives
  * them, because the navigation that follows a submission discards the response body. Run with `npm run test:browser`
- * after `npm run build`. The Chromium binary is `CHROMIUM_PATH`, the Playwright browser when installed, or
- * `/usr/bin/chromium`.
+ * after `npm run build`; the `assets` workflow runs it in both engines. The Chromium binary is `CHROMIUM_PATH`, the full
+ * Playwright browser when installed (`npx playwright install chromium`, not `--only-shell`, whose headless shell has no
+ * PDF viewer), or `/usr/bin/chromium`; Firefox is the Playwright browser (`npx playwright install firefox`), see
+ * `launchBrowser()`.
  *
  * The router also answers `/store` like the upload guide: it pairs the uploads of every multipart crop field with their
  * crops, crops them with `ImageCropper`, saves them with `FileSaver` into the workspace and returns the client name, the
@@ -45,9 +48,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { chromium, firefox } from 'playwright';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+// The browser engine of the run: `BROWSER_ENGINE`, `chromium` by default, or `firefox`.
+const ENGINE = process.env.BROWSER_ENGINE || 'chromium';
+
+if (!['chromium', 'firefox'].includes(ENGINE)) {
+  throw new Error(`BROWSER_ENGINE must be "chromium" or "firefox", not "${ENGINE}".`);
+}
 // The fragment the PDF preview adds to every document URL.
 const VIEWER = '#toolbar=0&view=FitH'; // codespell:ignore fith
 const ROUTER = `<?php
@@ -464,7 +473,25 @@ function chromiumPath() {
     return process.env.CHROMIUM_PATH;
   }
 
-  return existsSync(chromium.executablePath()) ? undefined : '/usr/bin/chromium';
+  // The full browser is named explicitly: without a path Playwright launches its headless shell, which has no PDF viewer.
+  return existsSync(chromium.executablePath()) ? chromium.executablePath() : '/usr/bin/chromium';
+}
+
+/**
+ * Launches the browser of the run. Chromium is `CHROMIUM_PATH`, the full Playwright browser when installed (not its
+ * headless shell), or `/usr/bin/chromium`. Firefox is the Playwright browser, with two preferences: PDF.js on, because
+ * Playwright's build turns off the viewer that Firefox ships enabled, and `dom.events.testing.asyncClipboard`, which
+ * lets the page write the clipboard without a user gesture, as the clipboard permissions that Playwright grants only in
+ * Chromium do.
+ */
+function launchBrowser() {
+  if (ENGINE === 'firefox') {
+    return firefox.launch({
+      firefoxUserPrefs: { 'dom.events.testing.asyncClipboard': true, 'pdfjs.disabled': false },
+    });
+  }
+
+  return chromium.launch({ executablePath: chromiumPath() });
 }
 
 /**
@@ -849,11 +876,28 @@ async function openPdfPage(query = '') {
 }
 
 /**
+ * Calls `check` every 100 milliseconds until it resolves with `true`, and fails with `message()` after 30 seconds, the
+ * default timeout of Playwright's waits.
+ */
+async function poll(check, message) {
+  const deadline = Date.now() + 30_000;
+
+  while (!(await check())) {
+    if (Date.now() > deadline) {
+      throw new Error(message());
+    }
+
+    await new Promise((wait) => setTimeout(wait, 100));
+  }
+}
+
+/**
  * Returns the PDF preview frames of a widget, in list order, with their attributes and the content type of the document
- * they show, or `null` while it is not loaded.
+ * they show, or `null` while it is not loaded. Firefox shows a PDF in PDF.js, whose document the page cannot read
+ * (`contentDocument` is `null`), so the type of such a document is read through the Playwright frame with its URL.
  */
 async function pdfFrames(id) {
-  return page.evaluate((target) => [...document.getElementById(target).shadowRoot
+  const frames = await page.evaluate((target) => [...document.getElementById(target).shadowRoot
     .querySelector('file-pond-entry-list').shadowRoot.querySelectorAll('iframe')]
     .map((frame) => ({
       height: frame.getAttribute('height'),
@@ -861,8 +905,19 @@ async function pdfFrames(id) {
       src: frame.getAttribute('src'),
       tabindex: frame.getAttribute('tabindex'),
       title: frame.getAttribute('title'),
-      type: frame.contentDocument?.contentType ?? null,
+      type: frame.contentDocument === null ? undefined : frame.contentDocument.contentType,
     })), id);
+
+  return Promise.all(frames.map(async (frame) => {
+    if (frame.type !== undefined) {
+      return frame;
+    }
+
+    const viewer = page.frames().find((candidate) => candidate.url() === frame.src);
+    const type = viewer === undefined ? null : await viewer.evaluate(() => document.contentType).catch(() => null);
+
+    return { ...frame, type };
+  }));
 }
 
 /**
@@ -870,16 +925,15 @@ async function pdfFrames(id) {
  * FilePond lists a new file first.
  */
 async function waitForPdfFrames(id, sources) {
-  await page.waitForFunction(
-    ([target, expected]) => {
-      const frames = [...document.getElementById(target).shadowRoot
-        .querySelector('file-pond-entry-list').shadowRoot.querySelectorAll('iframe')];
+  const expected = [...sources].sort().join('|');
+  let frames = [];
 
-      return frames.map((frame) => frame.getAttribute('src')).sort().join('|') === expected
-        && frames.every((frame) => frame.contentDocument?.contentType === 'application/pdf');
-    },
-    [id, [...sources].sort().join('|')],
-  );
+  await poll(async () => {
+    frames = await pdfFrames(id);
+
+    return frames.map(({ src }) => src).sort().join('|') === expected
+      && frames.every(({ type }) => type === 'application/pdf');
+  }, () => `PDF frames of ${id}: ${JSON.stringify(frames)}; expected ${expected}.`);
 }
 
 /**
@@ -1019,6 +1073,12 @@ async function paste(files, text = null) {
       { bubbles: true, cancelable: true, composed: true, clipboardData: transfer },
     );
 
+    // Firefox builds the clipboard data of a constructed event from its non-standard `dataType` and `data` members and
+    // ignores `clipboardData`, so the event carries the transfer as its own property, which listeners read the same way.
+    if (event.clipboardData !== transfer) {
+      Object.defineProperty(event, 'clipboardData', { value: transfer });
+    }
+
     target.dispatchEvent(event);
 
     return event.defaultPrevented;
@@ -1065,15 +1125,18 @@ async function countPasteListeners() {
 
 /**
  * Lets the page read and write the system clipboard through the Clipboard API, for Ctrl+V with real clipboard content.
+ * Playwright knows no clipboard permission in Firefox, where the preference set at launch allows the writes.
  */
 async function allowClipboard() {
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseUrl });
+  if (ENGINE === 'chromium') {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseUrl });
+  }
 }
 
 describe('yii2-filepond bundle', () => {
   before(async () => {
     await startServer();
-    browser = await chromium.launch({ executablePath: chromiumPath() });
+    browser = await launchBrowser();
   });
 
   after(async () => {
@@ -1090,6 +1153,11 @@ describe('yii2-filepond bundle', () => {
   beforeEach(async () => {
     errors.length = 0;
     page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+    // Playwright intercepts file choosers while the page has a `filechooser` listener, and turns interception on and off,
+    // without waiting, as the first listener is added and the last one removed. With only the listener of each
+    // `chooseFiles()`, a click could reach Firefox before interception was on again, which opened the native picker in
+    // the background, and that picker blocked every later one of the input. This listener keeps interception on.
+    page.on('filechooser', () => {});
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('console', (message) => {
       // Chromium's built-in PDF viewer reports its own `chrome://` resources as failed when a test removes a preview
@@ -3031,6 +3099,10 @@ describe('yii2-filepond bundle', () => {
     assert.deepEqual(await pdfFrames('upload-contract'), [], 'Later PDFs are not framed.');
     assert.equal(await pdfUrl('upload-contract', 'contract.pdf'), null);
     assert.equal(errors.length, 1, `Only the blocked frame is reported: ${errors.join(' | ')}.`);
-    assert.match(errors[0], /^Framing 'blob:.*frame-src/);
+    // Each engine words the console message of the refused frame its own way.
+    assert.match(
+      errors[0],
+      ENGINE === 'firefox' ? /blocked the loading of a resource \(frame-src\) at blob:/ : /^Framing 'blob:.*frame-src/,
+    );
   });
 });

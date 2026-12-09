@@ -221,9 +221,9 @@ A `pdfPreviewHeight` of zero or less throws `InvalidConfigException` from `init(
   proves the content is a PDF; validate the bytes on the server.
 - A chosen file is shown from a `blob:` object URL of the local file: the preview does not read the file into memory,
   the viewer reads it from disk (encoded mode still reads every file to build its payload). The URL is revoked when the
-  entry is removed, when a chosen or dropped file replaces it in single-file mode, when the form is reset, and when the
-  element leaves the page, through `yii2FilePond.destroy()` or a PJAX update. An element moved within the page gives its
-  entries new URLs.
+  entry is removed, when a chosen, dropped, or pasted file replaces it in single-file mode, when the form is reset, and
+  when the element leaves the page, through `yii2FilePond.destroy()` or a PJAX update. An element moved within the page
+  gives its entries new URLs.
 - A seeded entry is shown from its `pdf` URL in `entries`. Only `http:` and `https:` URLs are loaded; any other `pdf`
   value, such as a `data:`, `blob:` or `javascript:` URL, is ignored and the entry stays plain, as does an entry without
   `pdf`. Serve the document with `Content-Type: application/pdf` and `Content-Disposition: inline`, from an action the
@@ -232,8 +232,9 @@ A `pdfPreviewHeight` of zero or less throws `InvalidConfigException` from `init(
 - Browsers that cannot show PDF files inline, where `navigator.pdfViewerEnabled` is not `true`, such as Chrome on
   Android or a desktop browser set to download PDF files, show the plain entry and create no URL.
 - A URL without a fragment receives PDF open parameters as its fragment: `toolbar=0` hides the viewer toolbar, and a
-  `view` parameter fits the page width. Chromium honors both; browsers that do not support a parameter ignore it. A
-  seeded URL with its own fragment, such as `#page=2`, keeps it.
+  `view` parameter fits the page width. Chromium honors both; browsers that do not support a parameter ignore it, so
+  Firefox's viewer shows its toolbar and chooses the zoom itself. A seeded URL with its own fragment, such as `#page=2`,
+  keeps it.
 
 The preview is an `<iframe>` without `sandbox`, because Chromium refuses to run its PDF viewer in a sandboxed frame. It
 loads only the user's own file, through a `blob:` URL of type `application/pdf`, or the URL the application seeds. Under
@@ -273,9 +274,9 @@ drop area opens no file dialog; only the browse button does.
   focus.
 - While the crop editor is open, the focus is in its dialog, so a paste is left to the page. When the editor closes, the
   focus returns to the widget, so the next paste goes to it without a click.
-- A file is added as the browser names it; Chromium names a pasted image `image.png`. A file without a name, which PHP
-  would leave out of a multipart request, is named after its type, such as `image.png`. When the clipboard also holds
-  text, such as the HTML a browser copies with an image, only the files are added.
+- A file is added as the browser names it; Chromium and Firefox name a pasted image `image.png`. A file without a name,
+  which PHP would leave out of a multipart request, is named after its type, such as `image.png`. When the clipboard
+  also holds text, such as the HTML a browser copies with an image, only the files are added.
 - The widget cancels the paste it handles and stops its propagation, so `paste` listeners on `document` and `window`
   that listen in the bubbling phase do not receive it.
 
