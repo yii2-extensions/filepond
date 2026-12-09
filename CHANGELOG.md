@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 0.3.0 Under development
+## 0.3.0 December 08, 2026
 
 - feat!: migrate to FilePond 5 with a prebuilt bundle, multipart uploads by default and server-side crop; see `UPGRADE.md`.
 - fix: include encoded FilePond values in ActiveForm AJAX validation requests.
