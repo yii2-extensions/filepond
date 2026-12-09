@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - feat: add rotate and flip buttons to the crop editor, applied by `ImageCropper` before the crop; turn them off with `cropRotateFlip`.
 - docs: document using the bundle without the widget through `FilePondAsset::register()` and `yii2FilePond.create()`.
 - feat: add `paste`, on by default, so the widget that has the keyboard focus takes pasted files, replacing FilePond 4 `allowPaste`.
+- docs: update `examples.md` to demonstrate dynamic input creation with `FilePond` and file size validation.
 
 ## 0.2.2 December 3, 2026
 
