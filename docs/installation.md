@@ -7,7 +7,8 @@
 - The `gd` extension when images are cropped on the server with `ImageCropper`. With the `exif` extension,
   `ImageCropper` also honors the orientation of JPEG images.
 - A browser that runs FilePond 5: about Chrome 110, Firefox 115, Safari 16.4, or later. The bundle relies on custom
-  elements, form-associated elements, constructable stylesheets, `structuredClone()`, and `OffscreenCanvas`. Until the
+  elements, form-associated elements, constructable stylesheets, `structuredClone()`, and `OffscreenCanvas`. The
+  package's browser tests run in current Chromium and Firefox; Safari and mobile browsers are not tested. Until the
   bundle upgrades the element, or without JavaScript, the rendered file input still posts a regular upload, with the
   `disabled` state and the `form` association set in the widget `options`.
 
@@ -95,7 +96,8 @@ The widget registers its initialization script inline with `View::registerJs()` 
 
 FilePond reads files and transforms images in Web Workers. By default it creates them from `blob:` URLs, which needs
 `worker-src blob:`. Image previews and the crop editor display the selected files through `blob:` object URLs, so a
-policy that restricts `img-src` must also allow `blob:`, and the hosts of any poster URLs given in `entries`.
+policy that restricts `img-src` must also allow `blob:`, and the hosts of any poster URLs given in `entries`, or `data:`
+for data URI posters.
 
 `pdfPreview` shows PDF files in an `<iframe>`: a policy that restricts `frame-src`, or `child-src` or `default-src`
 without `frame-src`, must allow `blob:` for chosen files and the origin of any `pdf` URLs given in `entries`, usually

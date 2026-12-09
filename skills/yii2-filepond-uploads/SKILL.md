@@ -90,14 +90,13 @@ a Content Security Policy it needs `worker-src blob:`, or `workersUrl` pointing 
 ## Receive, validate, and save
 
 Multipart is the default: the form needs `enctype="multipart/form-data"`, the files arrive as `UploadedFile`, and the
-crop rectangle arrives as JSON in a hidden input named `<name>_crop` (for example `Model[avatar_crop]`) or
-`cropInputName`. Validate the uploads with Yii's `file` or `image` validator; its client-side check works on the widget
-but counts only new files, so a rule for a field with a kept entry must allow empty input (no `skipOnEmpty: false`). The
-crop JSON lists every posted file in upload order as `{name, size, crop}`, with `crop` `null` when uncropped, and is
-empty when nothing is cropped. Then build `file\EncodedFile` objects with
-`EncodedFile::fromUploadedFiles($uploads, $cropJson)`, passing every upload of the field in the order received, because
-it pairs the items with the uploads by position (PHP may change client names), and pass the objects to `ImageCropper`
-and `file\FileSaver`.
+crop state arrives as JSON in a hidden input named `<name>_crop` (for example `Model[avatar_crop]`) or `cropInputName`.
+Validate the uploads with Yii's `file` or `image` validator; its client-side check works on the widget but counts only
+new files, so a rule for a field with a kept entry must allow empty input (no `skipOnEmpty: false`). The crop JSON lists
+every posted file in upload order as `{name, size, crop}`, with `crop` `null` when uncropped, and is empty when nothing
+is cropped. Then build `file\EncodedFile` objects with `EncodedFile::fromUploadedFiles($uploads, $cropJson)`, passing
+every upload of the field in the order received, because it pairs the items with the uploads by position (PHP may change
+client names), and pass the objects to `ImageCropper` and `file\FileSaver`.
 
 With `encoded`, each new file is posted as a JSON string `{name, type, data, metadata}` in the model attribute, with the
 crop in `metadata.crop`. Use `Model::load()`, `validator\EncodedFileValidator`, then `EncodedFile::fromInput()`. These
@@ -162,7 +161,12 @@ These look like bugs and are package contracts; do not "fix" them in package or 
 `asset\FilePondAsset`, `i18n\FilePondLocale` and `exception\Message` support the widget and helpers; read their PHPDoc
 only when overriding the bundle (`minified`), resolving or loading the bundled locale (`FilePondLocale::resolve()`,
 `load()`), or matching an error message. The JavaScript runtime is `window.yii2FilePond` with `create(id, config)`,
-`get(id)` returning the `<file-pond>` element, and `destroy(id)`.
+`get(id)` returning the `<file-pond>` element, and `destroy(id)`. For file inputs built in the browser, such as dynamic
+form rows, register the bundle with `FilePondAsset::register($view)` and call `create()` with the configuration a
+rendered widget emits; a direct call gets English labels unless it passes them. In multipart crop mode that
+configuration names the widget's own hidden crop input in `cropper.inputId`: give each added row its own hidden input,
+named like the row's file input with the `_crop` suffix, and set its id as that row's `cropper.inputId`, or the rows
+share one crop field; `create()` throws when the named input does not exist.
 
 ## Verify the requested behavior
 

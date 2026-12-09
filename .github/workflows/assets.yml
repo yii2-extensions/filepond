@@ -26,3 +26,18 @@ jobs:
       drift-paths: |
         src/asset/dist
         src/i18n/locale
+
+  playwright:
+    name: Browser tests with ${{ matrix.engine }}.
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: ["chromium", "firefox"]
+    uses: yii2-framework/actions/.github/workflows/playwright.yml@1a1132f393d2572abaf9cc1fe75c5c86fce8c211 # v2.0.8
+    with:
+      # The fixture server crops and saves uploads with the package at the minimum supported PHP version.
+      php-version: "8.3"
+      extensions: exif, fileinfo, gd, sodium
+      browsers: ${{ matrix.engine }}
+      commands: BROWSER_ENGINE=${{ matrix.engine }} npm run test:browser
+      concurrency-group: ${{ matrix.engine }}-${{ github.workflow }}-${{ github.ref }}

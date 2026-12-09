@@ -22,6 +22,8 @@ Rename these widget properties:
 - Forms now post regular multipart uploads by default. Add `enctype="multipart/form-data"` to the form and read the
   files with `UploadedFile`, or set `'encoded' => true` to keep posting JSON payloads. The encoded payload,
   `{name, type, data, metadata}`, is unchanged, so `EncodedFile::fromInput()` and `EncodedFileValidator` keep working.
+  ActiveForm AJAX validation (`enableAjaxValidation`) sends no multipart files, so keep `encoded` for a field it must
+  validate.
 - Remove `allowFilePoster`, `allowFileSizeValidation`, `allowFileTypeValidation`, `allowImageCrop`,
   `allowImageExifOrientation`, `allowImagePreview`, and `cdn`. Validators are installed only when their limits are set,
   image previews are always shown, browsers apply EXIF orientation themselves, and the bundle is always published from

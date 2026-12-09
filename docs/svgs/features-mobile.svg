@@ -11,15 +11,15 @@
         <rect class="box-bg" x="16" y="16" width="588" height="84" rx="6"/>
         <rect x="16" y="16" width="4" height="84" fill="#1f883d"/>
         <text class="title" x="32" y="42">FilePond 5 Extensions</text>
-        <text class="content" x="32" y="66">Validators and transforms installed only when configured</text>
-        <text class="content" x="32" y="84">Multipart uploads by default &#8226; encoded mode opt-in</text>
+        <text class="content" x="32" y="66">Image and PDF previews &#8226; paste from the clipboard</text>
+        <text class="content" x="32" y="84">Multipart uploads by default &#8226; validators on demand</text>
     </g>
     <g>
         <rect class="box-bg" x="16" y="116" width="588" height="84" rx="6"/>
         <rect x="16" y="116" width="4" height="84" fill="#1f883d"/>
         <text class="title" x="32" y="142">Cropper.js Image Editing</text>
-        <text class="content" x="32" y="166">Native dialog &#8226; aspect ratio presets &#8226; zoom</text>
-        <text class="content" x="32" y="184">Crop rectangle applied on the server</text>
+        <text class="content" x="32" y="166">Aspect ratio presets &#8226; zoom &#8226; rotate and flip</text>
+        <text class="content" x="32" y="184">Crop, rotation and flips applied on the server</text>
     </g>
     <g>
         <rect class="box-bg" x="16" y="216" width="588" height="84" rx="6"/>
@@ -47,6 +47,6 @@
         <rect x="16" y="516" width="4" height="84" fill="#1f883d"/>
         <text class="title" x="32" y="542">Localized Labels</text>
         <text class="content" x="32" y="566">27 bundled locales, including ru and hy</text>
-        <text class="content" x="32" y="584">Registered by the extension bootstrap</text>
+        <text class="content" x="32" y="584">Selected from the application language</text>
     </g>
 </svg>

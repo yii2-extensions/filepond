@@ -155,9 +155,9 @@ echo FilePond::widget(
 ```
 
 Pasting is on by default: click the widget, or move to its browse button with Tab, and press Ctrl+V (Cmd+V on macOS) to
-add the image on the clipboard, which Chromium names `image.png`. Only the focused widget receives it, and text pasted
-into other fields is not affected. The `locale` override tells the user, because the bundled drop label does not mention
-pasting. Add `'paste' => false` to turn it off; see [pasting files](configuration.md#pasting-files).
+add the image on the clipboard, which Chromium and Firefox name `image.png`. Only the focused widget receives it, and
+text pasted into other fields is not affected. The `locale` override tells the user, because the bundled drop label does
+not mention pasting. Add `'paste' => false` to turn it off; see [pasting files](configuration.md#pasting-files).
 
 ## Image transform and resolution
 
@@ -244,9 +244,14 @@ yii2FilePond.create("attachment-3", { extensions: { FileSizeValidator: { maxSize
 
 `create()` wraps a bare file input in a `<file-pond class="filepond">` element. Its configuration is the object the
 widget renders: `extensions`, `cropper`, `pdfPreview`, `encoded`, `entries`, `locale`, `noAttribution`, `paste` and
-`workersUrl`. The widget fills `locale` and the editor labels from the application language; a direct call gets the
-English defaults unless it passes them. Pasting is on unless `paste` is `false`, as in the widget. Copy the
-configuration from a rendered widget when the inputs must match one.
+`workersUrl`. The widget fills `locale`, the editor labels, and the PDF preview title from the application language; a
+direct call gets the English defaults unless it passes them. Pasting is on unless `paste` is `false`, as in the widget.
+Copy the configuration from a rendered widget when the inputs must match one.
+
+In multipart mode with `crop`, the rendered configuration names the widget's own hidden crop input in `cropper.inputId`.
+Add a hidden input for each new row, named like the row's file input with the `_crop` suffix, and set its id as that
+row's `cropper.inputId`; rows that keep the copied id write their crops into the same field, and `create()` throws when
+the named input does not exist. Encoded mode has no crop field (`inputId` is `null`).
 
 ## Multipart upload with crop
 

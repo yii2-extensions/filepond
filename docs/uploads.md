@@ -367,8 +367,9 @@ application action.
 
 ## Multiple files
 
-Set `multiple` and `maxFiles` on the widget. The input name receives a `[]` suffix and the crop field holds one entry
-per cropped file:
+Set `multiple` and `maxFiles` on the widget. The input name receives a `[]` suffix. In multipart mode the crop field is
+empty when no file is cropped; otherwise it lists every posted file, with `crop` set to `null` for a file that was not
+cropped. Encoded mode has no crop field: each payload carries its crop in `metadata.crop`.
 
 - Multipart: raise the `file` or `image` rule's `maxFiles`, read `UploadedFile::getInstances($model, 'photos')`, and
   pass the validated list with the crop field to `EncodedFile::fromUploadedFiles()`.
