@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   assets:
-    uses: yii2-framework/actions/.github/workflows/assets.yml@1a1132f393d2572abaf9cc1fe75c5c86fce8c211 # v2.0.8
+    uses: yii2-framework/actions/.github/workflows/assets.yml@613aac3ef696089ef37d75efe53132de2436daf9 # v2.0.9
     with:
       commands: |
         npm run test:js
@@ -33,7 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         engine: ["chromium", "firefox"]
-    uses: yii2-framework/actions/.github/workflows/playwright.yml@1a1132f393d2572abaf9cc1fe75c5c86fce8c211 # v2.0.8
+    uses: yii2-framework/actions/.github/workflows/playwright.yml@613aac3ef696089ef37d75efe53132de2436daf9 # v2.0.9
     with:
       # The fixture server crops and saves uploads with the package at the minimum supported PHP version.
       php-version: "8.3"
