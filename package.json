@@ -13,8 +13,8 @@
         "@vitest/coverage-v8": "^5.1.2",
         "cropperjs": "^2.3.1",
         "esbuild": "^0.28.2",
-        "filepond": "~5.0.6",
-        "jquery": "~3.7.1",
+        "filepond": "~5.0.7",
+        "jquery": "~4.1.0",
         "jsdom": "^31.0.1",
         "playwright": "^1.65.2",
         "vitest": "^5.1.2"
