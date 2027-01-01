@@ -19,7 +19,7 @@
   </php>
 
   <testsuites>
-    <testsuite name="Yii2Extensions-FilePond">
+    <testsuite name="FilePond">
       <directory>tests</directory>
     </testsuite>
   </testsuites>
