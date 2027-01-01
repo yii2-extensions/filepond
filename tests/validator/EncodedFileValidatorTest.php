@@ -346,7 +346,7 @@ final class EncodedFileValidatorTest extends TestCase
             [
                 'allowValues' => true,
                 'maxFiles' => 2,
-            ]
+            ],
         );
 
         self::assertTrue(
