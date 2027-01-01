@@ -16,15 +16,24 @@ upgrading across several releases, apply them in order, oldest first.
    composer require yii2-extensions/filepond:^0.4 --with-all-dependencies
    ```
 
-   If `composer.json` lists `ui-awesome/html` or `ui-awesome/html-helper`, add `ui-awesome/html:^0.8` or
-   `ui-awesome/html-helper:^0.9` to the command. Without them, Composer keeps the old constraint and the update fails.
+   The command fails while `composer.json` holds an older constraint of a UI Awesome package, because
+   `--with-all-dependencies` does not change the constraints of the application:
+   - If it lists `ui-awesome/html`, `ui-awesome/html-core` or `ui-awesome/html-helper`, add `ui-awesome/html:^0.8`,
+     `ui-awesome/html-core:^0.10` or `ui-awesome/html-helper:^0.9` to the command.
+   - If it lists `ui-awesome/html-attribute`, `ui-awesome/html-contracts`, `ui-awesome/html-interop` or
+     `ui-awesome/html-mixin`, run this before the command. They are part of `ui-awesome/html-core` now:
+
+     ```bash
+     composer remove --no-update ui-awesome/html-attribute ui-awesome/html-contracts ui-awesome/html-interop ui-awesome/html-mixin
+     ```
 
 ### Only if the application does one of these (0.4.0)
 
 - **Uses classes of `UIAwesome\Html` in its own code**, from `ui-awesome/html`, `ui-awesome/html-helper`,
   `ui-awesome/html-core` or the packages now merged into it (`html-attribute`, `html-contracts`, `html-interop`,
-  `html-mixin`). Apply the [HTML `0.8.0` guide](https://github.com/ui-awesome/html/blob/main/UPGRADE.md#080), which also
-  covers HTML Core and HTML Helper.
+  `html-mixin`). Apply the code changes of the
+  [HTML `0.8.0` guide](https://github.com/ui-awesome/html/blob/main/UPGRADE.md#080), which also covers HTML Core and
+  HTML Helper. Skip the Composer commands of those guides: step 2 already installed the versions they need.
 
 ## 0.3.0
 
