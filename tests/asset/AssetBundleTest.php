@@ -106,7 +106,7 @@ final class AssetBundleTest extends TestCase
         $bundle = new FilePondAsset();
 
         self::assertSame(
-            dirname((string) (new ReflectionClass(FilePondAsset::class))->getFileName()) . '/dist',
+            dirname((string) new ReflectionClass(FilePondAsset::class)->getFileName()) . '/dist',
             $bundle->sourcePath,
             'Source path must be the build directory.',
         );

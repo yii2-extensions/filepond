@@ -309,14 +309,14 @@ final class EncodedFileTest extends TestCase
                 'name' => 'a.txt',
                 'data' => base64_encode('a'),
             ],
-            JSON_THROW_ON_ERROR
+            JSON_THROW_ON_ERROR,
         );
         $second = json_encode(
             [
                 'name' => 'b.txt',
                 'data' => base64_encode('b'),
             ],
-            JSON_THROW_ON_ERROR
+            JSON_THROW_ON_ERROR,
         );
 
         $result = EncodedFile::partition(
@@ -370,7 +370,7 @@ final class EncodedFileTest extends TestCase
             [
                 'name' => 'a.txt',
                 'data' => ['x'],
-            ]
+            ],
         );
     }
 

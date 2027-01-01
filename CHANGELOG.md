@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.4.0 Under development
+
+- refactor!: require PHP `8.4` and use native array searches for upload validation, crop limits and locale selection.
+
 ## 0.3.0 December 08, 2026
 
 - feat!: migrate to FilePond 5 with a prebuilt bundle, multipart uploads by default and server-side crop; see `UPGRADE.md`.

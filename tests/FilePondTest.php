@@ -862,7 +862,7 @@ final class FilePondTest extends TestCase
                 'name' => 'file',
                 'crop' => true,
                 'cropAspectRatio' => $ratio,
-            ]
+            ],
         );
     }
 
@@ -898,7 +898,7 @@ final class FilePondTest extends TestCase
             [
                 'name' => 'file',
                 'cropAspectRatio' => '1:1',
-            ]
+            ],
         );
     }
 

@@ -58,11 +58,15 @@ final class MockerFunctions
         self::$arguments['exif_read_data'] = get_debug_type($file);
 
         if (array_key_exists('exif_read_data', self::$overrides)) {
-            /** @var array<string, mixed>|false */
+            /**
+             * @var array<string, mixed>|false
+             */
             return self::$overrides['exif_read_data'];
         }
 
-        /** @var array<string, mixed>|false */
+        /**
+         * @var array<string, mixed>|false
+         */
         return is_string($file) || is_resource($file) ? @\exif_read_data($file) : false;
     }
 
@@ -78,7 +82,9 @@ final class MockerFunctions
     public static function file_put_contents(string $filename, mixed $data, int $flags): int|false
     {
         if (array_key_exists('file_put_contents', self::$overrides)) {
-            /** @var false|int */
+            /**
+             * @var false|int
+             */
             return self::$overrides['file_put_contents'];
         }
 
@@ -116,7 +122,9 @@ final class MockerFunctions
         self::$arguments['getimagesizefromstring'] = get_debug_type($data);
 
         if (array_key_exists('getimagesizefromstring', self::$overrides)) {
-            /** @var array<array-key, mixed>|false */
+            /**
+             * @var array<array-key, mixed>|false
+             */
             return self::$overrides['getimagesizefromstring'];
         }
 
@@ -126,7 +134,9 @@ final class MockerFunctions
     public static function imagecreate(int $width, int $height): GdImage|false
     {
         if (array_key_exists('imagecreate', self::$overrides)) {
-            /** @var false|GdImage */
+            /**
+             * @var false|GdImage
+             */
             return self::$overrides['imagecreate'];
         }
 
@@ -138,7 +148,9 @@ final class MockerFunctions
         self::$arguments['imagecreatefromstring'] = get_debug_type($data);
 
         if (array_key_exists('imagecreatefromstring', self::$overrides)) {
-            /** @var false|GdImage */
+            /**
+             * @var false|GdImage
+             */
             return self::$overrides['imagecreatefromstring'];
         }
 
@@ -151,7 +163,9 @@ final class MockerFunctions
     public static function imagecrop(GdImage $image, array $rectangle): GdImage|false
     {
         if (array_key_exists('imagecrop', self::$overrides)) {
-            /** @var false|GdImage */
+            /**
+             * @var false|GdImage
+             */
             return self::$overrides['imagecrop'];
         }
 
@@ -169,7 +183,9 @@ final class MockerFunctions
     public static function imagerotate(GdImage $image, float $angle, int $backgroundColor): GdImage|false
     {
         if (array_key_exists('imagerotate', self::$overrides)) {
-            /** @var false|GdImage */
+            /**
+             * @var false|GdImage
+             */
             return self::$overrides['imagerotate'];
         }
 
@@ -209,7 +225,9 @@ final class MockerFunctions
         self::$calls['realpath'] = self::calls('realpath') + 1;
 
         if (array_key_exists('realpath', self::$overrides)) {
-            /** @var false|string */
+            /**
+             * @var false|string
+             */
             return self::$overrides['realpath'];
         }
 

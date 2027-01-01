@@ -44,6 +44,9 @@ composer rector-check
 
 ## Coding standards (ECS)
 
+ECS uses PER Coding Style and the PHP 8.4 rules from `php-forge/coding-standard`. StyleCI uses the `recommended` preset
+with project overrides.
+
 Check coding standards without modifying files.
 
 ```bash
@@ -60,7 +63,11 @@ composer ecs
 
 Verify that runtime dependencies are correctly declared in `composer.json`.
 
+CI installs Composer Require Checker as a tool. Its parser requirement can conflict with the other development tools, so
+the package does not require it; install it once to run the check locally:
+
 ```bash
+composer global require maglnet/composer-require-checker
 composer check-dependencies
 ```
 
@@ -204,7 +211,7 @@ PDF files, check that the browser's viewer shows them and the seeded document, t
 `destroy()` and removal from the page revoke the object URLs, the tab order, and the plain entry without an inline
 viewer and under a policy that refuses `blob:` frames. Responses are read through Playwright routes, so a navigation
 after a submission cannot discard them. Run it locally after `npm run build`. The `assets` workflow also runs it against
-the committed bundle, in separate Chromium and Firefox jobs with PHP 8.3.
+the committed bundle, in separate Chromium and Firefox jobs with PHP 8.4.
 
 ```bash
 npm run test:browser

@@ -56,7 +56,13 @@ final class EncodedFileValidatorTest extends TestCase
         );
 
         self::assertTrue(
-            $validator->validate(['uploads/kept.jpg', self::payload('logo.png', self::PNG), 'other.gif']),
+            $validator->validate(
+                [
+                    'uploads/kept.jpg',
+                    self::payload('logo.png', self::PNG),
+                    'other.gif',
+                ],
+            ),
             'Kept values must pass while payloads are validated.',
         );
         self::assertTrue(
@@ -64,7 +70,13 @@ final class EncodedFileValidatorTest extends TestCase
             'A kept value alone must satisfy the upload.',
         );
         self::assertFalse(
-            $validator->validate(['uploads/kept.jpg', self::payload('logo.txt', 'hello')], $error),
+            $validator->validate(
+                [
+                    'uploads/kept.jpg',
+                    self::payload('logo.txt', 'hello'),
+                ],
+                $error,
+            ),
             'Payloads must still be validated next to kept values.',
         );
         self::assertSame(
@@ -74,12 +86,29 @@ final class EncodedFileValidatorTest extends TestCase
         );
     }
 
+    public function testAcceptsTheLastMatchingMimePattern(): void
+    {
+        $this->mockWebApplication();
+
+        $validator = new EncodedFileValidator(['mimeTypes' => 'application/pdf, text/plain, IMAGE/*']);
+
+        self::assertTrue(
+            $validator->validate(self::payload('scan.pdf', self::PNG)),
+            'The detected image type must match the final wildcard regardless of the file name.',
+        );
+    }
+
     public function testAcceptsValidPayload(): void
     {
         $this->mockWebApplication();
 
         $validator = new EncodedFileValidator(
-            ['extensions' => 'PNG, jpg', 'mimeTypes' => ['image/*'], 'maxSize' => 1024, 'minSize' => 1],
+            [
+                'extensions' => 'PNG, jpg',
+                'mimeTypes' => ['image/*'],
+                'maxSize' => 1024,
+                'minSize' => 1,
+            ],
         );
 
         self::assertTrue(
@@ -266,6 +295,21 @@ final class EncodedFileValidatorTest extends TestCase
         );
     }
 
+    /**
+     * @param list<bool|string|null> $entries
+     */
+    #[TestWith([[], true])]
+    #[TestWith([[null, '', '0'], false])]
+    #[TestWith([['', false, null], false])]
+    public function testIsEmptyDistinguishesBlankAndFalsyEntries(array $entries, bool $expected): void
+    {
+        $this->mockWebApplication();
+
+        $validator = new EncodedFileValidator();
+
+        self::assertSame($expected, $validator->isEmpty($entries), "Only 'null' and '' may be ignored.");
+    }
+
     public function testIsEmptyTreatsBlankEntriesAsEmpty(): void
     {
         $this->mockWebApplication();
@@ -302,7 +346,7 @@ final class EncodedFileValidatorTest extends TestCase
             [
                 'allowValues' => true,
                 'maxFiles' => 2,
-            ]
+            ],
         );
 
         self::assertTrue(

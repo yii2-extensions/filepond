@@ -125,24 +125,24 @@ final class ImageCropperTest extends TestCase
             self::assertSame(
                 $width,
                 imagesx($image),
-                "Orientation {$orientation} must yield width {$width}."
+                "Orientation {$orientation} must yield width {$width}.",
             );
             self::assertSame(
                 $height,
                 imagesy($image),
-                "Orientation {$orientation} must yield height {$height}."
+                "Orientation {$orientation} must yield height {$height}.",
             );
             self::assertRed(
                 $image,
                 $red[0],
                 $red[1],
-                "Orientation {$orientation} must move the red quadrant."
+                "Orientation {$orientation} must move the red quadrant.",
             );
             self::assertDark(
                 $image,
                 $dark[0],
                 $dark[1],
-                "Orientation {$orientation} must move the dark area."
+                "Orientation {$orientation} must move the dark area.",
             );
         }
     }
@@ -1126,7 +1126,7 @@ final class ImageCropperTest extends TestCase
         self::assertInstanceOf(
             GdImage::class,
             $image,
-            'Fixture image must be created.'
+            'Fixture image must be created.',
         );
 
         imagealphablending($image, false);

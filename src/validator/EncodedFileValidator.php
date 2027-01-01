@@ -10,6 +10,8 @@ use yii\validators\Validator;
 use yii2\extensions\filepond\file\EncodedFile;
 use yii2\extensions\filepond\FilePond;
 
+use function array_all;
+use function array_any;
 use function array_map;
 use function count;
 use function fnmatch;
@@ -167,13 +169,7 @@ final class EncodedFileValidator extends Validator
         }
 
         if (is_array($value)) {
-            foreach ($value as $item) {
-                if ($item !== null && $item !== '') {
-                    return false;
-                }
-            }
-
-            return true;
+            return array_all($value, static fn(mixed $item): bool => $item === null || $item === '');
         }
 
         return $value === null || $value === '';
@@ -229,13 +225,7 @@ final class EncodedFileValidator extends Validator
      */
     private static function matchesMimeType(string $mimeType, array $patterns): bool
     {
-        foreach ($patterns as $pattern) {
-            if (fnmatch($pattern, $mimeType, FNM_CASEFOLD)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($patterns, static fn(string $pattern): bool => fnmatch($pattern, $mimeType, FNM_CASEFOLD));
     }
 
     /**

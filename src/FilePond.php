@@ -6,8 +6,8 @@ namespace yii2\extensions\filepond;
 
 use RuntimeException;
 use stdClass;
-use UIAwesome\Html\Form\{InputFile, InputHidden};
-use UIAwesome\Html\Helper\{Attributes, CSSClass};
+use uiawesome\html\form\{InputFile, InputHidden};
+use uiawesome\html\helper\{Attributes, CSSClass};
 use Yii;
 use yii\base\{InvalidConfigException, Model};
 use yii\helpers\{Html, Json, Url};

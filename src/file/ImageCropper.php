@@ -11,6 +11,7 @@ use RuntimeException;
 use yii\helpers\FileHelper;
 use yii2\extensions\filepond\exception\Message;
 
+use function array_find_key;
 use function array_key_exists;
 use function fclose;
 use function fwrite;
@@ -109,12 +110,12 @@ final readonly class ImageCropper
             'maxInputBytes' => $maxInputBytes,
         ];
 
-        foreach ($limits as $name => $limit) {
-            if ($limit < 1) {
-                throw new InvalidArgumentException(
-                    Message::INVALID_IMAGE_PROCESSING_LIMIT->getMessage($name),
-                );
-            }
+        $invalid = array_find_key($limits, static fn(int $limit): bool => $limit < 1);
+
+        if ($invalid !== null) {
+            throw new InvalidArgumentException(
+                Message::INVALID_IMAGE_PROCESSING_LIMIT->getMessage($invalid),
+            );
         }
 
         if (!extension_loaded('gd')) {

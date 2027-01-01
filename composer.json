@@ -29,16 +29,15 @@
         }
     ],
     "require": {
-        "php": ">=8.3",
+        "php": ">=8.4",
         "ext-fileinfo": "*",
-        "ui-awesome/html": "^0.7",
-        "ui-awesome/html-helper": "^0.7",
-        "yiisoft/yii2": "~2.0.55 || ^22.0@dev"
+        "ui-awesome/html": "^0.8",
+        "ui-awesome/html-helper": "^0.9",
+        "yiisoft/yii2": "~2.0.56 || ^22.0@dev"
     },
     "require-dev": {
         "infection/infection": "^0.35",
-        "maglnet/composer-require-checker": "^4.1",
-        "php-forge/coding-standard": "^0.3",
+        "php-forge/coding-standard": "^0.4",
         "php-forge/foxy": "^0.4",
         "php-forge/support": "^0.3",
         "phpstan/extension-installer": "^1.4",
@@ -46,7 +45,7 @@
         "phpstan/phpstan-strict-rules": "^2.0.3",
         "phpunit/phpunit": "^12.5",
         "xepozz/internal-mocker": "^1.4",
-        "yii2-extensions/phpstan": "^0.6"
+        "yii2-extensions/phpstan": "^0.7"
     },
     "suggest": {
         "ext-gd": "Required by `ImageCropper` to apply crop rectangles on the server."
