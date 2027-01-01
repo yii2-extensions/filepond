@@ -234,7 +234,7 @@ final class FilePondLocaleTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage(
             Message::LOCALE_FILE_UNREADABLE->getMessage(
-                dirname((string) (new ReflectionClass(FilePondLocale::class))->getFileName()) . '/locale/de-de.php',
+                dirname((string) new ReflectionClass(FilePondLocale::class)->getFileName()) . '/locale/de-de.php',
             ),
         );
 

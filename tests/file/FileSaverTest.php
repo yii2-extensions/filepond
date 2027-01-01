@@ -48,7 +48,7 @@ final class FileSaverTest extends TestCase
             yield 'upload' => self::file('second.txt', 'second');
         };
 
-        $paths = (new FileSaver(self::RUNTIME_PATH . '/uploads'))->saveAll($files(), 'batch');
+        $paths = new FileSaver(self::RUNTIME_PATH . '/uploads')->saveAll($files(), 'batch');
 
         self::assertSame(
             ['batch.txt', 'batch-1.txt'],
@@ -95,7 +95,7 @@ final class FileSaverTest extends TestCase
     {
         $this->mockWebApplication();
 
-        $paths = (new FileSaver(self::RUNTIME_PATH . '/uploads/duplicates'))->saveAll(
+        $paths = new FileSaver(self::RUNTIME_PATH . '/uploads/duplicates')->saveAll(
             [self::file('photo.txt', 'first'), self::file('photo.txt', 'second'), self::file('photo-1.txt', 'third')],
         );
 
@@ -118,8 +118,8 @@ final class FileSaverTest extends TestCase
 
         $directory = self::RUNTIME_PATH . '/uploads/modes';
 
-        $path = (new FileSaver($directory))->save(self::file('a.txt', 'a'));
-        $custom = (new FileSaver($directory . '/custom', 0o700, 0o600))->save(self::file('b.txt', 'b'));
+        $path = new FileSaver($directory)->save(self::file('a.txt', 'a'));
+        $custom = new FileSaver($directory . '/custom', 0o700, 0o600)->save(self::file('b.txt', 'b'));
 
         self::assertSame(
             0o775 & ~umask(),
@@ -149,7 +149,7 @@ final class FileSaverTest extends TestCase
 
         Yii::setAlias('@uploads', self::RUNTIME_PATH . '/uploads');
 
-        $path = (new FileSaver('@uploads/avatars'))->save(self::file('My Photo (1).PNG', self::PNG));
+        $path = new FileSaver('@uploads/avatars')->save(self::file('My Photo (1).PNG', self::PNG));
 
         self::assertSame(
             self::RUNTIME_PATH . '/uploads/avatars' . DIRECTORY_SEPARATOR . 'My-Photo-1.png',
@@ -211,7 +211,7 @@ final class FileSaverTest extends TestCase
     {
         $this->mockWebApplication();
 
-        $path = (new FileSaver(self::RUNTIME_PATH . '/uploads'))->save(self::file('...', "\x00\x01\x02"));
+        $path = new FileSaver(self::RUNTIME_PATH . '/uploads')->save(self::file('...', "\x00\x01\x02"));
 
         self::assertSame(
             'file.bin',
@@ -245,7 +245,7 @@ final class FileSaverTest extends TestCase
     {
         $this->mockWebApplication();
 
-        $path = (new FileSaver(self::RUNTIME_PATH . '/uploads'))->save(self::file('photo.JPEG', self::jpeg()));
+        $path = new FileSaver(self::RUNTIME_PATH . '/uploads')->save(self::file('photo.JPEG', self::jpeg()));
 
         self::assertSame(
             'photo.jpeg',
@@ -279,7 +279,7 @@ final class FileSaverTest extends TestCase
     {
         $this->mockWebApplication();
 
-        $path = (new FileSaver(self::RUNTIME_PATH . '/uploads'))->save(self::file('a.jpg', self::jpeg()), 'user/42 avatar');
+        $path = new FileSaver(self::RUNTIME_PATH . '/uploads')->save(self::file('a.jpg', self::jpeg()), 'user/42 avatar');
 
         self::assertSame(
             'user-42-avatar.jpg',
@@ -294,7 +294,7 @@ final class FileSaverTest extends TestCase
 
         $this->expectException(InvalidArgumentException::class);
 
-        (new FileSaver('@unknown/uploads'))->save(self::file('a.txt', 'a'));
+        new FileSaver('@unknown/uploads')->save(self::file('a.txt', 'a'));
     }
 
     public function testThrowRuntimeExceptionWhenDirectoryCannotBeCreated(): void
@@ -314,7 +314,7 @@ final class FileSaverTest extends TestCase
             Message::DIRECTORY_NOT_WRITABLE->getMessage("{$blocker}/uploads"),
         );
 
-        (new FileSaver("{$blocker}/uploads"))->save(self::file('a.txt', 'a'));
+        new FileSaver("{$blocker}/uploads")->save(self::file('a.txt', 'a'));
     }
 
     public function testThrowRuntimeExceptionWhenDirectoryIsNotWritable(): void
@@ -328,7 +328,7 @@ final class FileSaverTest extends TestCase
             Message::DIRECTORY_NOT_WRITABLE->getMessage(self::RUNTIME_PATH . '/uploads'),
         );
 
-        (new FileSaver(self::RUNTIME_PATH . '/uploads'))->save(self::file('a.txt', 'a'));
+        new FileSaver(self::RUNTIME_PATH . '/uploads')->save(self::file('a.txt', 'a'));
     }
 
     public function testThrowRuntimeExceptionWhenFileCannotBeWritten(): void
@@ -342,7 +342,7 @@ final class FileSaverTest extends TestCase
             Message::FILE_WRITE_FAILED->getMessage(self::RUNTIME_PATH . '/uploads' . DIRECTORY_SEPARATOR . 'a.txt'),
         );
 
-        (new FileSaver(self::RUNTIME_PATH . '/uploads'))->save(self::file('a.txt', 'plain text'));
+        new FileSaver(self::RUNTIME_PATH . '/uploads')->save(self::file('a.txt', 'plain text'));
     }
 
     private static function file(string $name, string $content): EncodedFile

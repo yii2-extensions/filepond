@@ -62,6 +62,7 @@ final class ImageCropperLimitsProvider
      */
     public static function nonPositiveBudgets(): iterable
     {
+        yield 'first of several invalid limits' => [128, 0, -1, 'maxDimension'];
         yield 'zero maxPixels' => [0, 16, 65_536, 'maxPixels'];
         yield 'negative maxPixels' => [-1, 16, 65_536, 'maxPixels'];
         yield 'zero maxDimension' => [128, 0, 65_536, 'maxDimension'];

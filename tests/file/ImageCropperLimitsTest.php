@@ -78,7 +78,7 @@ final class ImageCropperLimitsTest extends TestCase
     {
         $this->expectException(ArgumentCountError::class);
 
-        (new ReflectionClass(ImageCropper::class))->newInstanceArgs($arguments);
+        new ReflectionClass(ImageCropper::class)->newInstanceArgs($arguments);
     }
 
     #[DataProviderExternal(ImageCropperLimitsProvider::class, 'nonPositiveBudgets')]
@@ -262,7 +262,7 @@ final class ImageCropperLimitsTest extends TestCase
     {
         $this->expectException(TypeError::class);
 
-        (new ReflectionClass(ImageCropper::class))->newInstanceArgs($arguments);
+        new ReflectionClass(ImageCropper::class)->newInstanceArgs($arguments);
     }
 
     private static function cropper(int $maxPixels = 128, int $maxDimension = 16, int $maxInputBytes = 65_536): ImageCropper

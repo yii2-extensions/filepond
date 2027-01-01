@@ -9,7 +9,7 @@ metadata:
 # Compose FilePond uploads in Yii2
 
 Use `yii2\extensions\filepond` for the widget and its server helpers. Match the application's installed package revision
-and form conventions. The package supports Yii2 `2.0.55` and `22.x`, and requires PHP 8.3 or later with `fileinfo`.
+and form conventions. This revision supports Yii2 `2.0.56` and `22.x`, and requires PHP 8.4 or later with `fileinfo`.
 Adding this skill does not install the package. Releases before `0.3.0` use FilePond 4 with plugin flags such as
 `allowImageEdit`; this skill describes `0.3.0` and later, so check the installed revision first and use its own guides
 and `UPGRADE.md` for older or newer releases.

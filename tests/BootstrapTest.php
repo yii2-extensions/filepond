@@ -33,7 +33,7 @@ final class BootstrapTest extends TestCase
             ],
         );
 
-        (new Bootstrap())->bootstrap(Yii::$app);
+        new Bootstrap()->bootstrap(Yii::$app);
 
         $translations = Yii::$app->getI18n()->translations[FilePond::TRANSLATION_CATEGORY] ?? null;
 
@@ -58,7 +58,7 @@ final class BootstrapTest extends TestCase
             'Source must be absent before bootstrap.',
         );
 
-        (new Bootstrap())->bootstrap(Yii::$app);
+        new Bootstrap()->bootstrap(Yii::$app);
 
         self::assertSame(
             'Editar imagen',

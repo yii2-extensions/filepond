@@ -84,8 +84,8 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase
 
         MockerFunctions::reset();
 
-        (new ReflectionClass(Widget::class))->setStaticPropertyValue('counter', 0);
-        (new ReflectionClass(FilePondLocale::class))->setStaticPropertyValue('locales', []);
+        new ReflectionClass(Widget::class)->setStaticPropertyValue('counter', 0);
+        new ReflectionClass(FilePondLocale::class)->setStaticPropertyValue('locales', []);
     }
 
     /**
@@ -112,7 +112,7 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase
     {
         MockerFunctions::reset();
 
-        (new ReflectionClass(Yii::class))->setStaticPropertyValue('app', null);
+        new ReflectionClass(Yii::class)->setStaticPropertyValue('app', null);
 
         Yii::setLogger(null);
 

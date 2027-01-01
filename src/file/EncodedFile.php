@@ -114,7 +114,9 @@ final readonly class EncodedFile
             );
         }
 
-        /** @var array<string, mixed> $metadata */
+        /**
+         * @var array<string, mixed> $metadata
+         */
         return new self($name, $type, $metadata, $binary);
     }
 
@@ -317,7 +319,7 @@ final readonly class EncodedFile
      */
     public function getMimeType(): string
     {
-        $mimeType = (new finfo(FILEINFO_MIME_TYPE))->buffer($this->data);
+        $mimeType = new finfo(FILEINFO_MIME_TYPE)->buffer($this->data);
 
         return is_string($mimeType) ? $mimeType : 'application/octet-stream';
     }

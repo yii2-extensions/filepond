@@ -2,8 +2,8 @@
 
 ## Requirements
 
-- PHP 8.3 or later with the `fileinfo` extension.
-- Yii2 `2.0.55` or later, or the Yii2 `22.x` development line.
+- PHP 8.4 or later with the `fileinfo` extension.
+- Yii2 `2.0.56` or later, or the Yii2 `22.x` development line.
 - The `gd` extension when images are cropped on the server with `ImageCropper`. With the `exif` extension,
   `ImageCropper` also honors the orientation of JPEG images.
 - A browser that runs FilePond 5: about Chrome 110, Firefox 115, Safari 16.4, or later. The bundle relies on custom
@@ -40,7 +40,7 @@ return [
 ## Install the extension
 
 ```bash
-composer require yii2-extensions/filepond:^0.3
+composer require yii2-extensions/filepond:^0.4
 ```
 
 The package ships a prebuilt bundle in `src/asset/dist`: FilePond 5, the extensions the widget uses, Cropper.js, and the

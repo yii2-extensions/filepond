@@ -7,6 +7,7 @@ namespace yii2\extensions\filepond\i18n;
 use RuntimeException;
 use yii2\extensions\filepond\exception\Message;
 
+use function array_find;
 use function array_is_list;
 use function explode;
 use function is_array;
@@ -96,13 +97,8 @@ final class FilePondLocale
     {
         $primary = explode('-', strtolower(strtr($language, '_', '-')))[0] . '-';
 
-        foreach (self::CODES as $code) {
-            if (str_starts_with($code, $primary)) {
-                return $code;
-            }
-        }
-
-        return self::FALLBACK;
+        return array_find(self::CODES, static fn(string $code): bool => str_starts_with($code, $primary))
+            ?? self::FALLBACK;
     }
 
     /**
