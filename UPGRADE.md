@@ -16,10 +16,13 @@ upgrading across several releases, apply them in order, oldest first.
    composer require yii2-extensions/filepond:^0.4 --with-all-dependencies
    ```
 
+   If `composer.json` lists `ui-awesome/html` or `ui-awesome/html-helper`, add `ui-awesome/html:^0.8` or
+   `ui-awesome/html-helper:^0.9` to the command. Without them, Composer keeps the old constraint and the update fails.
+
 ### Only if the application does one of these (0.4.0)
 
-- **Lists `ui-awesome/html` or `ui-awesome/html-helper` in its `composer.json`.** Set them to `^0.8` and `^0.9`, and
-  apply the [HTML `0.8.0` guide](https://github.com/ui-awesome/html/blob/main/UPGRADE.md#080) to its own code.
+- **Uses `ui-awesome/html` or `ui-awesome/html-helper` in its own code.** Apply the
+  [HTML `0.8.0` guide](https://github.com/ui-awesome/html/blob/main/UPGRADE.md#080).
 
 ## 0.3.0
 
