@@ -21,8 +21,10 @@ upgrading across several releases, apply them in order, oldest first.
 
 ### Only if the application does one of these (0.4.0)
 
-- **Uses `ui-awesome/html` or `ui-awesome/html-helper` in its own code.** Apply the
-  [HTML `0.8.0` guide](https://github.com/ui-awesome/html/blob/main/UPGRADE.md#080).
+- **Uses classes of `UIAwesome\Html` in its own code**, from `ui-awesome/html`, `ui-awesome/html-helper`,
+  `ui-awesome/html-core` or the packages now merged into it (`html-attribute`, `html-contracts`, `html-interop`,
+  `html-mixin`). Apply the [HTML `0.8.0` guide](https://github.com/ui-awesome/html/blob/main/UPGRADE.md#080), which also
+  covers HTML Core and HTML Helper.
 
 ## 0.3.0
 
